@@ -22,7 +22,7 @@ AMaidCheats::Move();
 
 // 停止女仆秘籍
 // 恢复游戏原样
-AMaidCheats::Stop()
+AMaidCheats::Stop();
  
 ```
 
@@ -33,7 +33,7 @@ AMaidCheats::Stop()
 // *** 注意此函数不允许大幅度修正生效时间，如果修改的时间与真实值超过 2cs，则会报错
 // *** 使用示例：
 // ASetPlantActiveTime(AICE_SHROOM, 298) --------- 修正寒冰菇生效时间点至当前时刻的 298cs 后
-void ASetPlantActiveTime(APlantType plantType, int delayTime, const ARunOrder& runOrder = ARunOrder(0));
+void ASetPlantActiveTime(APlantType plantType, int delayTime);
 
 // 设置冰卡精准生效
 // *** 注意巨人的投掷时间为 106 211
@@ -42,9 +42,9 @@ void ASetPlantActiveTime(APlantType plantType, int delayTime, const ARunOrder& r
 // *** 使用示例：
 // AIce3(298) --------- 修正寒冰菇生效时间点至当前时刻的 298cs 后
 // 此函数用的较多，所以就特地设了一个接口，实际上其内部调用的 ASetPlantActiveTime
-inline void AIce3(int delayTime, const ARunOrder& runOrder = ARunOrder(0))
+inline void AIce3(int delayTime)
 {
-    ASetPlantActiveTime(AICE_SHROOM, delayTime, runOrder);
+    ASetPlantActiveTime(AICE_SHROOM, delayTime);
 }
 ```
 
@@ -100,7 +100,7 @@ void ASetGameSpeed(float x);
 //     AZOMBONI,
 // });
 // 设置出怪类型为：铁桶 冰车 并且两种僵尸的比例为 1：2
-void ASetZombies(const std::vector<int>& zombie_type);
+void ASetZombies(const std::vector<int>& zombieType, ASetZombieMode mode = ASetZombieMode::AVERAGE);
 
 // 参数命名规则：与英文原版图鉴名称一致
 // *** 使用示例：
@@ -124,7 +124,7 @@ void ASetZombies(const std::vector<int>& zombie_type);
 //     AZOMBONI,
 // });
 // 设置第一波出怪类型为：铁桶 冰车 并且两种僵尸的比例为 1：2
-void ASetWaveZombies(int wave, const std::vector<int>& zombie_type);
+void ASetWaveZombies(int wave, const std::vector<int>& zombieType);
 ```
 
 ## 波长相关函数
@@ -134,7 +134,7 @@ void ASetWaveZombies(int wave, const std::vector<int>& zombie_type);
 // 波长的设定范围为 601 - 2510
 // *** 使用示例：
 // ASetWavelength({ATime(1, 601), ATime(4, 1000)}) ----- 将第一波的波长设置为 601，将第四波的波长设置为 1000
-void ASetWavelength(const std::vector<ATime>& lst, const ARunOrder& runOrder = ARunOrder(0));
+void ASetWavelength(const std::vector<ATime>& lst);
 
 // 假定特定波的波长
 // *** 注意： wave 9 19 20 无法假定波长
@@ -143,7 +143,7 @@ void ASetWavelength(const std::vector<ATime>& lst, const ARunOrder& runOrder = A
 // 只是可以让时间点的书写范围小于 -200, 如果真实的波长与假定的波长不一致, 则会报错
 // *** 使用示例：
 // AAssumeWavelength({ATime(1, 601), ATime(4, 1000)}) ----- 将第一波的波长假定为 601，将第四波的波长假定为 1000
-void AAssumeWavelength(const std::vector<ATime>& lst, const ARunOrder& runOrder = ARunOrder(0));
+void AAssumeWavelength(const std::vector<ATime>& lst);
 ```
 
 [目录](./00_catalogue.md)

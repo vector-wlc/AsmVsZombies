@@ -29,7 +29,7 @@ void AScript()
     // 如果 0 键此时暂停生效, 按下 E 键便会继续生效, 反之相反
     // 注意字母必须是大写
     AConnect('E', [] {
-        if (keyHandle.isPaused()) {
+        if (keyHandle.IsPaused()) {
             keyHandle.GoOn();
         } else {
             keyHandle.Pause();
@@ -87,13 +87,9 @@ ANowTime(5);
 
 // ANowDelayTime 会返回以当前时间点为基准，延迟 参数cs 之后的时间点
 
-// 仅指定 delayTime 的返回值类型为 ATime
+// 返回值类型为 ATime
 // 假如现在的时间点是 (1, 0)，那么此函数返回值为 ATime(1, 50)
 ANowDelayTime(50);
-
-// 指定波数和 delayTime 的返回值类型为 int
-// 假如现在的时间点是 (5, -150)，那么此函数返回值为 -100
-ANowDelayTime(5, 50);
 
 ```
 

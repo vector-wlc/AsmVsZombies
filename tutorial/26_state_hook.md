@@ -125,7 +125,7 @@ AOnAfterTick({
 });
 
 AOnExitFight({ // 显示统计结果
-    logger.Info("AvZ 一局总耗时: #微秒, PvZ 一局总耗时: #微秒, 占比: #%", avzTime, pvzTime, double(avzTime) / pvzTime * 100);
+    logger.Info("AvZ 一局总耗时: {}微秒, PvZ 一局总耗时: {}微秒, 占比: {}%", avzTime, pvzTime, double(avzTime) / pvzTime * 100);
 });
 void AScript()
 {
@@ -567,14 +567,14 @@ int testhellotest;
 class __ATickManager : public AOrderedBeforeScriptHook<-32768>
 {
     // ...
-}
+};
 
 // 操作队列管理类
 class __AOpQueueManager : public AOrderedBeforeScriptHook<-32768>, //
                           public AOrderedEnterFightHook<-32768>
 {
     // ...
-}
+};
 ```
 
 你会发现这两个类的模板参数都是 -32768，这就保证了这两个类的状态钩有非常高的运行优先级。

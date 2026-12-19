@@ -234,7 +234,7 @@ void AScript() {
         Transition(601, "", "a7", "", ""),
         At(318_cs) PP(),
         At(319_cs) I(1, 9),
-        At(400_cs) a(5, 9)
+        At(400_cs) W(5, 9),
     };
 
     // PPSSDD

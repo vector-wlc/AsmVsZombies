@@ -209,7 +209,7 @@ https://sourceforge.net/projects/imdisk-toolkit/files/latest/download
 ```C++
 // 由于 R 盘是内存虚拟出来的，所以读写会快很多
 // 注意 ImDisk 用内存虚拟出来的硬盘电脑开关机数据会丢失，并且盘符可能会发生变化
-aReplay.SetSavePath("R:\\");
+aReplay.SetSaveDirPath("R:\\");
 ```
 
 ## 压缩存档

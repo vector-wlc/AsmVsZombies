@@ -25,7 +25,7 @@ ACobManager
 AIceFiller
 
 // 变量或对象为小驼峰命名法并加有前缀 a
-aCobManger
+aCobManager
 aIceFiller
 ```
 

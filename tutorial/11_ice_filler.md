@@ -44,10 +44,10 @@ aIceFiller.GoOn();
 aIceFiller.SetList({{3, 3}, {3, 4}});
 
 // 只使用原版冰
-aIceFiller.SetIceSeedList({ICE_SHROOM})
+aIceFiller.SetIceSeedList({AICE_SHROOM});
 
 // 优先使用模仿冰，再使用原版冰
-aIceFiller.SetIceSeedList({M_ICE_SHROOM, ICE_SHROOM}) 
+aIceFiller.SetIceSeedList({AM_ICE_SHROOM, AICE_SHROOM});
 ```
 
 # 修补植物类
@@ -70,22 +70,22 @@ aPlantFixer.SetList({{2, 3}, {3, 4}});
 aPlantFixer.AutoSetList();
 
 // 修补全场的高坚果
-aPlantFixer.Start(GJG_23)
+aPlantFixer.Start(AGJG_23);
 
 // 修补位置为{1，3}，{2，3}位置的南瓜头
-aPlantFixer.Start(NGT_30, {{1, 3}, {2, 3}})
+aPlantFixer.Start(ANGT_30, {{1, 3}, {2, 3}});
 
 // 修补位置为{1，3}，{2，3}位置的坚果，血量降至 300 开始修补
-aPlantFixer.Start(JG_3, {{1, 3}, {2, 3}}, 300)
+aPlantFixer.Start(AJG_3, {{1, 3}, {2, 3}}, 300);
 
 // 将修补触发血量改为200
-aPlantFixer.SetHp(200)
+aPlantFixer.SetHp(200);
 
 // 使用咖啡豆
-aPlantFixer.SetIsUseCoffee(true)
+aPlantFixer.SetIsUseCoffee(true);
 
 // 不使用咖啡豆
-aPlantFixer.SetIsUseCoffee(false)
+aPlantFixer.SetIsUseCoffee(false);
 
 // Pause GoOn Stop  这三个接口与存冰类的含义相同，在此不再赘述
 
@@ -108,9 +108,9 @@ void AScript(){
 APlantFixer nutFixer;
 APlantFixer pumpkinFixer;
 void AScript(){
-    nutFixer.Start(JG_3);
+    nutFixer.Start(AJG_3);
     nutFixer.SetHp(4000 / 3 * 2); // 这里注意一定要在 Start 函数之后再调用 SetHp, 不然效果会被 Start 函数的默认值覆盖
-    pumpkinFixer.Start(NGT_30);
+    pumpkinFixer.Start(ANGT_30);
     pumpkinFixer.SetHp(4000 / 3 * 2);
 }
 ```

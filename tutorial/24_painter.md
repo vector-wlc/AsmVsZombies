@@ -41,21 +41,21 @@
     // 绘制函数
     // 第一个参数指的是绘制什么: 文本还是矩形
     // 第二个参数指的是绘制的持续时间
+    // 第三个参数是图层，类型: float，有效范围为 [0, 1]
     // 绘制文本
     // ***使用示例
     // Draw(AText("hello", 100, 100)) ------ 在游戏画面(100, 100) 处绘制 hello
-    // Draw(AText("hello", 100, 100, RIGHT_TOP)) ------ 在游戏画面(100, 100) 处绘制 hello, 并且文本绘制是在 (100, 100) 的右上方
+    // Draw(AText("hello", 100, 100, APos::RIGHT_TOP)) ------ 在游戏画面(100, 100) 处绘制 hello, 并且文本绘制是在 (100, 100) 的右上方
     // 绘制矩形
     // ***使用示例
     // Draw(ARect(100, 100, 200, 200)) ------ 在游戏画面(100, 100) 处绘制宽高为 (200, 200) 的矩形, 默认显示 1cs
     // Draw(ARect(100, 100, 200, 200), 100) ------ 在游戏画面(100, 100) 处绘制宽高为 (200, 200) 的矩形, 显示 100cs
-    void Draw(const ARect& rect, const ARunOrder& runOrder = ARunOrder(0));
-    void Draw(const AText& posText, const ARunOrder& runOrder = ARunOrder(0));
-    void Draw(const ARect& rect, int duration, const ARunOrder& runOrder = ARunOrder(0));
-    void Draw(const AText& posText, int duration, const ARunOrder& runOrder = ARunOrder(0));
+    void Draw(const ARect& rect, int duration = 1, float layer = 0.0f);
+    void Draw(const AText& posText, int duration = 1, float layer = 0.0f);
+    void Draw(const ACursor& cursor, int duration = 1, float layer = 0.0f);
 ```
 
-其实这里面用的最多的是最后的 Draw 函数，Draw 函数我们可以到看到有四个重载方式，在介绍 Draw 函数之前，我们首先需要知道 ARect 和 AText 这两个结构体是什么，这两个结构体实际上就是告诉 Draw 函数需要绘制的内容
+其实这里面用的最多的是最后的 Draw 函数，Draw 函数我们可以到看到有三个重载方式，在介绍 Draw 函数之前，我们首先需要知道 ARect 和 AText 这两个结构体是什么，这两个结构体实际上就是告诉 Draw 函数需要绘制的内容
 
 ```C++
 

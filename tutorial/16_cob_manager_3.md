@@ -7,13 +7,13 @@
 
 # 炮管理类——铲种
 
-本框架 中没有高级封装的 `FixCob` 函数，取而代之的是铲除函数 `Shovel` ，种炮函数 `Plant`，这两个函数的有机结合会比 `FixCob` 更加灵活，下面举例说明
+本框架 中没有高级封装的 `FixCob` 函数，取而代之的是铲除函数 `AShovel` ，种炮函数 `Plant`，这两个函数的有机结合会比 `FixCob` 更加灵活，下面举例说明
 
 首先介绍这两个函数的使用
 
 ```C++
 // 原地铲种位于二行三列的炮
-Shovel(2, 3);
+AShovel(2, 3);
 aCobManager.Plant(2, 3);
 ```
 
@@ -22,19 +22,21 @@ aCobManager.Plant(2, 3);
 
 ```C++
 // 位移铲种
-Shovel(2, 4);
+AShovel(2, 4);
 aCobManager.Plant(2, 3);
 
 // 超时空铲种（先种后铲）
-SetTime(-200, 2);
-aCobManager.Plant(2, 3);
-SetTime(-100, 2);
-Shovel(1, 4);
+AConnect(ATime(2, -200), [] {
+    aCobManager.Plant(2, 3);
+});
+AConnect(ATime(2, -100), [] {
+    AShovel(1, 4);
+});
 ```
 
 这些都是 `FixCob` 很难以实现的，因此这种方式比 `FixCob` 灵活的多。
 
-除 `Shovel` 和 `Plant` 之外，ACobManager 中还存在着一个铲种函数 `FixLatest`，即为修补上一枚发射的炮，使用示例如下：
+除 `AShovel` 和 `Plant` 之外，ACobManager 中还存在着一个铲种函数 `FixLatest`，即为修补上一枚发射的炮，使用示例如下：
 ```C++
 aCobManager.Fire(2, 9);
 aCobManager.FixLatest();

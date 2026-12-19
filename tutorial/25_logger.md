@@ -144,7 +144,7 @@ void AScript()
 然后此时又调用了相应的日志对象的函数，此时又会加上一个日志头，因此就输出了两次，解决这个问题的办法就是
 
 ```C++
-logger.SetHeaderStyle("")
+logger.SetHeaderStyle("");
 ```
 
 OK，我相信你已经看懂了代码了。就不再解释了
