@@ -1,4 +1,5 @@
 #include "libavz.h"
+#include <filesystem>
 
 void AAbstractLogger::_BeforeScript() {
     _pattern = "#";
@@ -33,9 +34,27 @@ std::string AAbstractLogger::_CreateHeader(ALogLevel level) {
     return std::vformat(headerFormat, std::make_format_args(now.wave, now.time, _levelStr[int(level)], flag));
 }
 
+// 日志文件统一使用带 BOM 的 UTF-8 编码
+// 这样日志内容不受系统语言（系统默认代码页）的影响，在任何语言的系统上都不会乱码或丢失
+static constexpr std::string_view __A_UTF8_BOM = "\xEF\xBB\xBF";
+
+// fileName 为 UTF-8 编码，使用宽字符路径打开，文件名含有非 ASCII 字符时也能得到正确的文件名
+static bool __AOpenLogFile(std::ofstream& outFile, const std::string& fileName, std::ios_base::openmode mode) {
+    std::filesystem::path path(AStrToWstr(fileName));
+    outFile.open(path, mode);
+    if (!outFile.good())
+        return false;
+    std::error_code ec;
+    if (std::filesystem::file_size(path, ec) == 0 && !ec) { // 新文件
+        outFile << __A_UTF8_BOM;
+        outFile.flush();
+    }
+    return true;
+}
+
 void ALogger<AFile>::_Output(ALogLevel level, std::string&& str) {
     if (_outFile.good()) {
-        _outFile << AStrToWstr(str);
+        _outFile << str;
         _outFile.flush();
     }
 }
@@ -43,12 +62,10 @@ void ALogger<AFile>::_Output(ALogLevel level, std::string&& str) {
 void ALogger<AFile>::_BeforeScript() {
     AAbstractLogger::_BeforeScript();
     if (!_outFile.is_open()) {
-        _outFile.open(_fileName, std::ios::out | std::ios::app);
-        if (!_outFile.good() && aLogger != this) {
-            aLogger->Error("无法打开 #", _fileName);
+        if (!__AOpenLogFile(_outFile, _fileName, std::ios::out | std::ios::app) && aLogger != this) {
+            aLogger->Error("无法打开 {}", _fileName);
             return;
         }
-        _outFile.imbue(std::locale(""));
     }
 }
 
@@ -61,18 +78,20 @@ bool ALogger<AFile>::Clear() {
     if (!_outFile.good())
         return false;
     _outFile.close();
-    _outFile.open(_fileName, std::ios::out);
-    if (!_outFile.good() && aLogger != this) {
+    if (!__AOpenLogFile(_outFile, _fileName, std::ios::out) && aLogger != this) {
         aLogger->Error("无法打开 {}", _fileName);
         return false;
     }
-    _outFile.imbue(std::locale(""));
     return true;
 }
 
 void ALogger<AConsole>::_Output(ALogLevel level, std::string&& str) {
     SetConsoleTextAttribute(_handle, _color[int(level)]);
-    std::wprintf(AStrToWstr(str).c_str());
+    // 直接以 UTF-16 写入控制台，不受系统语言和控制台代码页的影响
+    auto wstr = AStrToWstr(str);
+    DWORD written = 0;
+    if (!WriteConsoleW(_handle, wstr.c_str(), wstr.size(), &written, NULL))
+        WriteFile(_handle, str.c_str(), str.size(), &written, NULL); // 输出被重定向到文件或管道时，写入 UTF-8
     SetConsoleTextAttribute(_handle, FOREGROUND_GREEN | FOREGROUND_RED | FOREGROUND_BLUE);
 }
 

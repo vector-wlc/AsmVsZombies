@@ -40,6 +40,8 @@ fileLogger
 
 ![file](./img/file.jpg)
 
+日志文件使用带 BOM 的 UTF-8 编码，在任何语言的系统上都能正常显示；用其他程序读取日志文件时请按 UTF-8 解码。
+
 pvzGuiLogger
 
 ![pvzGui](./img/pvzGui.jpg)

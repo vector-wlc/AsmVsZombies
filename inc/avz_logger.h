@@ -118,7 +118,7 @@ protected:
     virtual void _BeforeScript() override;
     virtual void _ExitFight() override;
     std::string _fileName;
-    std::wofstream _outFile;
+    std::ofstream _outFile; // 文件内容为带 BOM 的 UTF-8 编码
     virtual void _Output(ALogLevel level, std::string&& str) override;
 };
 
