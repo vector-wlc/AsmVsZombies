@@ -1,4 +1,5 @@
 #include "libavz.h"
+#include <filesystem>
 
 void AAbstractLogger::_BeforeScript() {
     _pattern = "#";
@@ -33,9 +34,72 @@ std::string AAbstractLogger::_CreateHeader(ALogLevel level) {
     return std::vformat(headerFormat, std::make_format_args(now.wave, now.time, _levelStr[int(level)], flag));
 }
 
+// 日志文件统一使用带 BOM 的 UTF-8 编码
+// 这样日志内容不受系统语言（系统默认代码页）的影响，在任何语言的系统上都不会乱码或丢失
+static constexpr std::string_view __A_UTF8_BOM = "\xEF\xBB\xBF";
+
+// 旧版本按系统默认代码页写入日志
+// 追加写入前将这样的旧文件转换为带 BOM 的 UTF-8，避免同一个文件内混用两种编码
+// 转换失败或者文件过大时，原文件保持不变
+static void __AConvertLogFileToUtf8(const std::filesystem::path& path) {
+    constexpr std::uintmax_t maxSize = 32 * 1024 * 1024; // 转换时需要将整个文件读入内存，过大的文件不转换
+    std::error_code ec;
+    auto size = std::filesystem::file_size(path, ec);
+    if (ec || size == 0 || size > maxSize) // 文件不存在、为空或者过大
+        return;
+    std::ifstream inFile(path, std::ios::in | std::ios::binary);
+    char head[3] = {};
+    inFile.read(head, sizeof(head));
+    if (std::string_view(head, inFile.gcount()) == __A_UTF8_BOM) // 已经是带 BOM 的 UTF-8
+        return;
+    inFile.clear();
+    inFile.seekg(0);
+    std::string content(size, '\0');
+    inFile.read(content.data(), content.size());
+    if (inFile.gcount() != std::streamsize(content.size())) // 读取失败
+        return;
+    inFile.close();
+    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, content.c_str(), content.length(), NULL, 0) == 0) {
+        // 不是合法的 UTF-8，按系统默认代码页解码
+        std::wstring wstr;
+        wstr.resize(MultiByteToWideChar(CP_ACP, 0, content.c_str(), content.length(), NULL, 0));
+        MultiByteToWideChar(CP_ACP, 0, content.c_str(), content.length(), wstr.data(), wstr.size());
+        content = AWStrToStr(wstr);
+    }
+    // 先写入临时文件，写入成功后再替换原文件
+    auto tmpPath = path;
+    tmpPath += L"." + std::to_wstring(GetCurrentProcessId()) + L".tmp";
+    std::ofstream outFile(tmpPath, std::ios::out | std::ios::binary | std::ios::trunc);
+    outFile << __A_UTF8_BOM << content;
+    outFile.close();
+    bool isOk = !outFile.fail();
+    if (isOk) {
+        std::filesystem::rename(tmpPath, path, ec);
+        isOk = !ec;
+    }
+    if (!isOk)
+        std::filesystem::remove(tmpPath, ec);
+}
+
+// fileName 为 UTF-8 编码，使用宽字符路径打开，文件名含有非 ASCII 字符时也能得到正确的文件名
+static bool __AOpenLogFile(std::ofstream& outFile, const std::string& fileName, std::ios_base::openmode mode) {
+    std::filesystem::path path(AStrToWstr(fileName));
+    if (mode & std::ios::app)
+        __AConvertLogFileToUtf8(path);
+    outFile.open(path, mode);
+    if (!outFile.good())
+        return false;
+    std::error_code ec;
+    if (std::filesystem::file_size(path, ec) == 0 && !ec) { // 新文件
+        outFile << __A_UTF8_BOM;
+        outFile.flush();
+    }
+    return true;
+}
+
 void ALogger<AFile>::_Output(ALogLevel level, std::string&& str) {
     if (_outFile.good()) {
-        _outFile << AStrToWstr(str);
+        _outFile << str;
         _outFile.flush();
     }
 }
@@ -43,12 +107,10 @@ void ALogger<AFile>::_Output(ALogLevel level, std::string&& str) {
 void ALogger<AFile>::_BeforeScript() {
     AAbstractLogger::_BeforeScript();
     if (!_outFile.is_open()) {
-        _outFile.open(_fileName, std::ios::out | std::ios::app);
-        if (!_outFile.good() && aLogger != this) {
-            aLogger->Error("无法打开 #", _fileName);
+        if (!__AOpenLogFile(_outFile, _fileName, std::ios::out | std::ios::app) && aLogger != this) {
+            aLogger->Error("无法打开 {}", _fileName);
             return;
         }
-        _outFile.imbue(std::locale(""));
     }
 }
 
@@ -61,18 +123,20 @@ bool ALogger<AFile>::Clear() {
     if (!_outFile.good())
         return false;
     _outFile.close();
-    _outFile.open(_fileName, std::ios::out);
-    if (!_outFile.good() && aLogger != this) {
+    if (!__AOpenLogFile(_outFile, _fileName, std::ios::out) && aLogger != this) {
         aLogger->Error("无法打开 {}", _fileName);
         return false;
     }
-    _outFile.imbue(std::locale(""));
     return true;
 }
 
 void ALogger<AConsole>::_Output(ALogLevel level, std::string&& str) {
     SetConsoleTextAttribute(_handle, _color[int(level)]);
-    std::wprintf(AStrToWstr(str).c_str());
+    // 直接以 UTF-16 写入控制台，不受系统语言和控制台代码页的影响
+    auto wstr = AStrToWstr(str);
+    DWORD written = 0;
+    if (!WriteConsoleW(_handle, wstr.c_str(), wstr.size(), &written, NULL))
+        WriteFile(_handle, str.c_str(), str.size(), &written, NULL); // 输出被重定向到文件或管道时，写入 UTF-8
     SetConsoleTextAttribute(_handle, FOREGROUND_GREEN | FOREGROUND_RED | FOREGROUND_BLUE);
 }
 

@@ -25,7 +25,7 @@ AConnect(ATime(20, 0), []{
     // 对于非阻塞式脚本，内存读取一般放在 AConnect 里
     // 变量 sun 的值不会随着游戏进行而更新，而是定格为战斗开始时的阳光值
     // 为了正确显示出 w20 时的阳光，需要在 AConnect 里调用读内存函数
-    logger.Info("当前阳光: #", AGetMainObject()->Sun());
+    logger.Info("当前阳光: {}", AGetMainObject()->Sun());
 });
 
 // 这样写是不行的！AMainObject（以及后面介绍的各种对象）都直接对应 PvZ 的内存，这也就意味着不能复制这些对象
@@ -52,7 +52,7 @@ for (auto& plant : aAlivePlantFilter) {
     if (plant.Type() == ACOB_CANNON) {
         // plant 的类型是 APlant&，需要写 &plant 把引用转化成指针
         bool isAvailable = (AGetCobRecoverTime(&plant) == 0);
-        cobcnt += isAvailable;
+        cobCnt += isAvailable;
     }
 }
 aLogger->Info("当前有 {} 门炮可用", cobCnt);

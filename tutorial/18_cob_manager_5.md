@@ -52,13 +52,13 @@ aCobManager.MoveToListBottom(1, 1); // 假设要铲种 1-1 的炮
 // 其他操作
 
 // 假设要在这个时间铲种
-AConnect(ATime(3, 225 - 373), [] -> ACoroutine {
+AConnect(ATime(3, 225 - 373), []() -> ACoroutine {
     aCobManager.MoveToListTop(1, 1);
     aCobManager.Fire(2, 9);
     co_await 205; // 炮发射 205cs 之后可以铲除
     AShovel(1, 1);
     aCobManager.Plant(1, 1);
-})
+});
 ```
 
 ## 天台场景
@@ -97,7 +97,7 @@ ACobManager slope, flat;
 
 void AScript(){
     slope.SetList({{1, 1}, {2, 1}, {3, 1}, {4, 1}, {5, 1},
-                   {1, 3}, {2, 3}, {3, 3}, {5, 3}, {5, 3}});
+                   {1, 3}, {2, 3}, {3, 3}, {4, 3}, {5, 3}});
     flat.SetList({{1, 5}, {2, 5}, {3, 5}, {4, 5}, {5, 5},
                   {1, 7}, {2, 7}, {3, 7}});
 }
@@ -113,12 +113,12 @@ ACobManager slope(ACobManager::PRIORITY), flat(ACobManager::PRIORITY);
 void AScript(){
     // slope 优先用 1 列，其次用 3 列，最后用 5 列
     slope.SetList({{1, 1}, {2, 1}, {3, 1}, {4, 1}, {5, 1},
-                   {1, 3}, {2, 3}, {3, 3}, {5, 3}, {5, 3},
+                   {1, 3}, {2, 3}, {3, 3}, {4, 3}, {5, 3},
                    {1, 5}, {2, 5}, {3, 5}, {4, 5}, {5, 5}});
     // flat 反过来，优先用 7 列，其次用 5 列，最后用 3 列
     flat.SetList({{1, 7}, {2, 7}, {3, 7},
                   {1, 5}, {2, 5}, {3, 5}, {4, 5}, {5, 5},
-                  {1, 3}, {2, 3}, {3, 3}, {5, 3}, {5, 3}});
+                  {1, 3}, {2, 3}, {3, 3}, {4, 3}, {5, 3}});
 }
 ```
 
@@ -152,7 +152,7 @@ auto lst = aCobManager.GetRecoverList();
 for (auto&& [ptr, recoverTime] : lst) {
    // 这里应该写相应的处理代码
    // 示例就打印一下算了
-   logger.Info("指针: #, 恢复时间: #", ptr, recoverTime);
+   logger.Info("指针: {}, 恢复时间: {}", (void*)ptr, recoverTime);
 }
 ```
 

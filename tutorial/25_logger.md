@@ -40,6 +40,8 @@ fileLogger
 
 ![file](./img/file.jpg)
 
+日志文件使用带 BOM 的 UTF-8 编码，在任何语言的系统上都能正常显示；用其他程序读取日志文件时请按 UTF-8 解码。
+
 pvzGuiLogger
 
 ![pvzGui](./img/pvzGui.jpg)
@@ -142,7 +144,7 @@ void AScript()
 然后此时又调用了相应的日志对象的函数，此时又会加上一个日志头，因此就输出了两次，解决这个问题的办法就是
 
 ```C++
-logger.SetHeaderStyle("")
+logger.SetHeaderStyle("");
 ```
 
 OK，我相信你已经看懂了代码了。就不再解释了
