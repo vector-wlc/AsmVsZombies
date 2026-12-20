@@ -166,7 +166,10 @@ void ASetWaveZombies(int wave, std::string_view str);
 // auto typeList = ACreateRandomTypeList({AGIGA_GARGANTUAR, AGARGANTUAR}, {ABUCKETHEAD_ZOMBIE});
 // ASetZombies(typeList, ASetZombieMode::INTERNAL);
 __ANodiscard std::vector<int> ACreateRandomTypeList(const std::vector<int>& required = {}, const std::vector<int>& banned = {});
-__ANodiscard std::vector<int> ACreateRandomTypeList(std::string_view required = "", std::string_view banned = "");
+__ANodiscard std::vector<int> ACreateRandomTypeList(std::string_view required, std::string_view banned = "");
+__ANodiscard inline std::vector<int> ACreateRandomTypeList(std::initializer_list<int> required, std::initializer_list<int> banned = {}) {
+    return ACreateRandomTypeList(std::vector<int>(required), std::vector<int>(banned));
+}
 
 // *** 使用示例：
 // 检查当前出怪中是否有红眼：

@@ -235,7 +235,6 @@ APlant* __ACardManager::_CardWithoutCheck(int seedIndex, int row, float col) {
     auto [x, y] = AGridToCoordinate(row, col);
     auto currentIdx = mainObject->PlantNext();
     AAsm::PlantCard(x, y, seedIndex - 1);
-    AAsm::ReleaseMouse();
     if (currentIdx != mainObject->PlantNext()) {
         aLogger->Info(msg + " 成功");
         return mainObject->PlantArray() + currentIdx;
@@ -248,13 +247,13 @@ APlant* __ACardManager::_CardWithoutCheck(int seedIndex, int row, float col) {
 }
 
 bool __ACardManager::_CheckCard(int seedIndex) {
-    auto seedCount = AGetMainObject()->SeedArray()->Count();
-    if (seedIndex > seedCount || seedIndex < 1) {
+    auto board = AGetMainObject();
+    auto seeds = board ? board->SeedArray() : nullptr;
+    if (!seeds || seedIndex < 1 || seedIndex > seeds->Count()) {
         aLogger->Error("Card : 您填写的参数 {} 已溢出", seedIndex);
         return false;
     }
-    AAsm::ReleaseMouse();
-    auto seed = AGetMainObject()->SeedArray() + seedIndex - 1;
+    auto seed = seeds + seedIndex - 1;
     if (!AIsSeedUsable(seed)) {
         int cd = seed->InitialCd() - seed->Cd() + 1;
         if (cd > 0)
@@ -381,15 +380,8 @@ std::vector<APlant*> ACard(const std::vector<APlantType>& plantTypeVec, int row,
 
 std::vector<APlant*> ACard(const std::vector<APlantType>& plantTypeVec, const std::vector<APosition>& lst) {
     std::vector<APlant*> ret;
-    for (auto&& plantType : plantTypeVec) {
-        for (auto&& pos : lst) {
-            auto ptr = __aCardManager.Card(plantType, pos.row, pos.col);
-            if (ptr != nullptr) {
-                ret.push_back(ptr);
-                break;
-            }
-        }
-    }
+    for (auto plantType : plantTypeVec)
+        ret.push_back(__aCardManager.Card(plantType, lst));
     return ret;
 }
 

@@ -6,13 +6,13 @@
 #include <array>
 
 struct __ATickOperation {
-    AOperation operation;
+    std::shared_ptr<AOperation> operation;
     bool isRunning;
 
     template <typename Op>
         requires __AIsOperation<Op>
     __ATickOperation(Op&& operation)
-        : operation(std::forward<Op>(operation))
+        : operation(std::make_shared<AOperation>(std::forward<Op>(operation)))
         , isRunning(true) {}
 };
 
@@ -103,6 +103,7 @@ public:
     using TickObjPool = __AObjectPool<__ATickOperation>;
     using Queue = std::array<TickObjPool, PRIORITY_SIZE>;
 
+    static bool CheckArgs(int runMode, int priority);
     void RunQueue();
 
     template <typename Op>
@@ -172,7 +173,7 @@ protected:
     std::size_t _id = 0;
     int _runMode = 0;
     int _priority = 0;
-    bool _isStopped = false; // 此变量必须存在，因为中途切换了模式，会让查表失效
+    bool _isStopped = true; // 此变量必须存在，因为中途切换了模式，会让查表失效
 };
 
 class ATickRunnerWithNoStart : public ATickHandle {
@@ -203,11 +204,9 @@ protected:
     template <typename Op>
         requires __AIsCoOpOrOp<Op>
     void _Start(Op&& operation, int runMode = ONLY_FIGHT, int priority = 0) {
-        constexpr auto PRI_MAX = __ATickManager::PRIORITY_SIZE / 2;
-        if (_priority < -PRI_MAX || _priority > PRI_MAX) {
-            aLogger->Error("优先级设置范围为 [{}, {}], 您设置的优先级数值为 {}, 已溢出", -PRI_MAX, PRI_MAX, priority);
+        if (!__ATickManager::CheckArgs(runMode, priority))
             return;
-        }
+        Stop();
         _runMode = runMode;
         _priority = priority;
         auto&& ret = __aig.tickManagers[_runMode].Insert(std::forward<Op>(operation), _priority);

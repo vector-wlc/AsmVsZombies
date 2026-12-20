@@ -1,16 +1,22 @@
 #include "libavz.h"
 
-std::unordered_set<int> ACobManager::_lockSet;
+std::unordered_set<uint32_t> ACobManager::_lockSet;
 ATickRunner ACobManager::_tickRunner;
 
 void ACobManager::_BeforeScript() {
     _next = 0;
+    _lastestMsg = {};
     _lockSet.clear();
     AutoSetList();
 }
 
 void ACobManager::_Skip(int n) {
-    _next = (_next + n) % _gridVec.size();
+    int size = _gridVec.size();
+    if (size == 0)
+        return;
+    _next = (int64_t(_next) + n) % size;
+    if (_next < 0)
+        _next += size;
 }
 
 void ACobManager::Skip(int n) {
@@ -23,7 +29,7 @@ void ACobManager::Skip(int n) {
 
 // 获取屋顶炮飞行时间
 int ACobManager::GetRoofFlyTime(int cobCol, float dropCol) {
-    int dropX = static_cast<int>(dropCol * 80);
+    int dropX = std::clamp(int(dropCol * 80.0 + 0.5), 0, 799);
     int minDropX = _flyTimeData[cobCol - 1].minDropX;
     int minFlyTime = _flyTimeData[cobCol - 1].minFlyTime;
     if (dropX >= minDropX)
@@ -32,29 +38,30 @@ int ACobManager::GetRoofFlyTime(int cobCol, float dropCol) {
         return minFlyTime + 1 - (dropX - (minDropX - 1)) / 32;
 }
 
-void ACobManager::_BasicFire(int cobIdx, int dropRow, float dropCol) {
-    AAsm::ReleaseMouse();
+bool ACobManager::_BasicFire(int cobIdx, int dropRow, float dropCol) {
     int x = 0;
     int y = 0;
     auto plant = AGetMainObject()->PlantArray() + cobIdx;
-    if (plant->Type() != ACOB_CANNON || plant->State() != 37) {
-        aLogger->Error("ACobManager 内部错误，请联系开发者修复");
-        return;
-    }
+    if (plant->Type() != ACOB_CANNON || plant->State() != 37)
+        return false;
     aLogger->Info("Fire from {} to {}",
         AGrid(plant->Row() + 1, plant->Col() + 1), APosition(dropRow, dropCol));
-
     AGridToCoordinate(dropRow, dropCol, x, y);
     AAsm::Fire(x, y, cobIdx);
-    AAsm::ReleaseMouse();
+    return true;
 }
 
 void ACobManager::_DelayFire(int delayTime, int cobIdx, int row, float col) {
     // 将操作动态插入操作队列
-    _lockSet.insert(cobIdx);
+    auto& cob = AGetMainObject()->PlantArray()[cobIdx];
+    auto id = cob.Id();
+    AGrid grid{cob.Row() + 1, cob.Col() + 1};
+    _lockSet.insert(id);
     AConnect(ANowDelayTime(delayTime), [=] {
-        _BasicFire(cobIdx, row, col);
-        _lockSet.erase(cobIdx);
+        _lockSet.erase(id);
+        auto ptr = AGetPlantPtr(grid.row, grid.col, ACOB_CANNON);
+        if (ptr && ptr->Id() == id)
+            _BasicFire(cobIdx, row, col);
     });
 }
 
@@ -67,6 +74,8 @@ void ACobManager::RawFire(int cobRow, int cobCol, int dropRow, float dropCol) {
     }
 
     int recoverTime = AGetCobRecoverTime(index);
+    if (recoverTime < 0)
+        return;
     if (recoverTime > 0) {
         aLogger->Error("位于 {} 的炮还有 {}cs 恢复", AGrid(cobRow, cobCol), recoverTime);
         return;
@@ -93,6 +102,8 @@ void ACobManager::RawRoofFire(int cobRow, int cobCol, int dropRow, float dropCol
     }
 
     int recoverTime = AGetCobRecoverTime(index);
+    if (recoverTime < 0)
+        return;
     int delayTime = 387 - GetRoofFlyTime(cobCol, dropCol);
     if (recoverTime > delayTime) {
         aLogger->Error("位于 {} 的炮还有 {}cs 恢复", AGrid(cobRow, cobCol), recoverTime - delayTime);
@@ -166,7 +177,7 @@ void ACobManager::SetNext(int tempNext) {
         return;
     }
 
-    if (tempNext > _gridVec.size()) {
+    if (tempNext < 1 || tempNext > _gridVec.size()) {
         aLogger->Error("SetNext : 本炮列表中一共有 {} 门炮，您设的参数已溢出", _gridVec.size());
         return;
     }
@@ -227,36 +238,39 @@ void ACobManager::FixLatest() {
         aLogger->Error("FixLatest ：您尚未使用炮");
         return;
     }
-    _lastestMsg.isWritable = false; // 锁定信息
     int delayTime = _lastestMsg.fireTime + 205 - AGetMainObject()->GameClock();
     if (delayTime < 0)
         delayTime = 0;
-    AConnect(ANowDelayTime(delayTime), [this]() {
-        _lastestMsg.isWritable = true; // 解锁信息
-        ARemovePlant(_gridVec[_lastestMsg.vecIndex].row, _gridVec[_lastestMsg.vecIndex].col, {AYMJNP_47, AYMJNP_47});
-        Plant(_gridVec[_lastestMsg.vecIndex].row, _gridVec[_lastestMsg.vecIndex].col);
+    AConnect(ANowDelayTime(delayTime), [grid = _lastestMsg.grid, id = _lastestMsg.id] {
+        auto cob = AGetPlantPtr(grid.row, grid.col, ACOB_CANNON);
+        if (!cob || cob->Id() != id)
+            return;
+        AAsm::RemovePlant(cob);
+        Plant(grid.row, grid.col);
     });
 }
 
 int ACobManager::_GetRecoverTimeVec() {
     auto mainObject = AGetMainObject();
     int cobIdx = _indexVec[_next];
-    auto cobPtr = mainObject->PlantArray() + cobIdx;
-    if (cobIdx < 0 || cobIdx >= mainObject->PlantCountMax()
-        || cobPtr->Type() != ACOB_CANNON
-        || cobPtr->IsDisappeared() || cobPtr->IsCrushed()) {
-        int index = AGetPlantIndex(_gridVec[_next].row, _gridVec[_next].col, ACOB_CANNON);
-        if (index < 0) // 找不到本来位置的炮
+    auto grid = _gridVec[_next];
+    auto cob = cobIdx >= 0 && cobIdx < mainObject->PlantCountMax() ? mainObject->PlantArray() + cobIdx : nullptr;
+    if (!cob || cob->Type() != ACOB_CANNON || !__AFilterTrait<APlant>::IsAlive(cob)
+        || cob->Row() + 1 != grid.row || cob->Col() + 1 != grid.col) {
+        cob = AGetPlantPtr(grid.row, grid.col, ACOB_CANNON);
+        if (!cob)
             return NO_EXIST_RECOVER_TIME;
-        _indexVec[_next] = index;
+        _indexVec[_next] = cob->Index();
     }
-    return AGetCobRecoverTime(_indexVec[_next]);
+    return _lockSet.contains(cob->Id()) ? -1 : AGetCobRecoverTime(cob);
 }
 
 int ACobManager::_UpdateNextCob(bool isDelayFire, float dropCol, bool isShowError) {
+    if (_indexVec.empty())
+        return NO_EXIST_RECOVER_TIME;
     if (_sequentialMode == PRIORITY)
         _next = 0;
-    int minRecoverTime = 0xFFFF, minRecoverOffset = 0;
+    int minRecoverTime = INT_MAX, minRecoverOffset = 0;
     int recoverTime;
     // 此变量用于选择最短时间内可用的炮
     int tmpNext = _next;
@@ -266,12 +280,8 @@ int ACobManager::_UpdateNextCob(bool isDelayFire, float dropCol, bool isShowErro
     int iterCnt = _sequentialMode == SPACE ? 1 : _indexVec.size();
     // 开始遍历
     for (int i = 0; i < iterCnt; ++i, _Skip(1)) {
-        // 被锁定的炮不允许发射
-        if (_lockSet.find(_indexVec[_next]) != _lockSet.end())
-            continue;
         recoverTime = _GetRecoverTimeVec();
-        // 炮不存在直接跳过
-        if (recoverTime == NO_EXIST_RECOVER_TIME)
+        if (recoverTime < 0)
             continue;
         int roofOffsetTime = dropCol < 0 ? 0 : (387 - GetRoofFlyTime(_gridVec[_next].col, dropCol));
         recoverTime -= roofOffsetTime;
@@ -285,6 +295,11 @@ int ACobManager::_UpdateNextCob(bool isDelayFire, float dropCol, bool isShowErro
         }
     }
     _next = tmpNext;
+    if (minRecoverTime == INT_MAX) {
+        if (isShowError)
+            aLogger->Error("ACobManager : 炮不存在或已被锁定");
+        return NO_EXIST_RECOVER_TIME;
+    }
 
     // 以上的判断条件已经解决炮是否存在以及炮当前时刻是否能用的问题
     // 如果炮当前时刻不能使用但是为 RecoverFire 时则不会报错，
@@ -304,11 +319,9 @@ APlant* ACobManager::_BasicGetPtr(bool isRecover, float col) {
     auto tmpSeqMode = _sequentialMode;
     if (_sequentialMode == SPACE)
         _sequentialMode = TIME;
-    if (_UpdateNextCob(isRecover, col, true) == NO_EXIST_RECOVER_TIME) {
-        _sequentialMode = tmpSeqMode;
-        return nullptr;
-    }
-    APlant* ret = AGetMainObject()->PlantArray() + _indexVec[_next];
+    APlant* ret = nullptr;
+    if (_UpdateNextCob(isRecover, col, true) != NO_EXIST_RECOVER_TIME)
+        ret = AGetMainObject()->PlantArray() + _indexVec[_next];
     _next = tmpIdx;
     _sequentialMode = tmpSeqMode;
     return ret;
@@ -322,15 +335,8 @@ std::vector<ACobManager::RecoverInfo> ACobManager::_BasicGetRecoverList(float co
     auto plantArray = AGetMainObject()->PlantArray();
     // 开始遍历
     for (int i = 0; i < iterCnt; ++i, _Skip(1)) {
-        // 被锁定的炮不允许发射
-        if (_lockSet.find(_indexVec[_next]) != _lockSet.end()) {
-            ret[i].ptr = nullptr;
-            ret[i].recoverTime = -1;
-            continue;
-        }
         ret[i].recoverTime = _GetRecoverTimeVec();
-        // 炮不存在直接跳过
-        if (ret[i].recoverTime == NO_EXIST_RECOVER_TIME) {
+        if (ret[i].recoverTime < 0) {
             ret[i].ptr = nullptr;
             continue;
         }
@@ -405,7 +411,8 @@ int ACobManager::Fire(int row, float col) {
     }
     if (_UpdateNextCob() == NO_EXIST_RECOVER_TIME)
         return -1;
-    _BasicFire(_indexVec[_next], row, col);
+    if (!_BasicFire(_indexVec[_next], row, col))
+        return -1;
     _UpdateLastestMsg(AGetMainObject()->GameClock(), _next);
     auto tmpNext = _next;
     _Skip(1);

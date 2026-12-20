@@ -197,18 +197,22 @@ void ASetZombies(const std::vector<int>& zombieType, ASetZombieMode mode) {
     std::vector<int> zombieTypeVec;
     bool isHasBungee = false;
 
-    // 设置出怪类型列表
-    auto typeList = AGetMainObject()->ZombieTypeList();
-    std::fill_n(typeList, AHY_32 + 1, 0);
-
     for (const auto& type : zombieType) {
-        typeList[type] = true;
         if (type == ABJ_20)
             isHasBungee = true;
         // 做一些处理，出怪生成不应大量含有 旗帜 舞伴 雪橇小队 雪人 蹦极 小鬼
         if (!ARangeIn(type, {AQZ_1, ABW_9, AXQ_13, AXR_19, ABJ_20, AXG_24}))
             zombieTypeVec.push_back(type);
     }
+
+    if (mode == ASetZombieMode::AVERAGE && zombieTypeVec.empty()) {
+        aLogger->Error("ASetZombies: 平均出怪模式下没有可填充的僵尸类型");
+        return;
+    }
+    auto typeList = AGetMainObject()->ZombieTypeList();
+    std::fill_n(typeList, AHY_32 + 1, 0);
+    for (int type : zombieType)
+        typeList[type] = true;
 
     if (mode == ASetZombieMode::INTERNAL) {
         if (typeList[AZOMBIE] == false) {

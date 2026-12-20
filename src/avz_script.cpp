@@ -40,6 +40,8 @@ void __AScriptManager::LoadScript() {
     isLoaded = true;
     __APublicBeforeScriptHook::RunAll();
     __aOpQueueManager.UpdateRefreshTime(); // 刷新一次
+    if (AGetPvzBase()->GameUi() == 3)
+        __APublicEnterFightHook::RunAll();
     void AScript();
     AScript();
     __APublicAfterScriptHook::RunAll();

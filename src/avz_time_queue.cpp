@@ -48,7 +48,7 @@ void __AOpQueueManager::_RecordRefresh(int wave, int refreshTime) {
     _CalculateRefreshTime(wave);
 }
 
-std::optional<__ATimeIter> __AOpQueueManager::Push(const ATime& time, __ABoolOperation&& timeOp) {
+std::optional<__ATimeIter> __AOpQueueManager::Push(const ATime& time, __ABoolOperation&& timeOp, bool runIfDue) {
     if (time.wave < 0 || time.wave >= queues.size()) {
         aLogger->Error("连接设定的 wave 参数为 {}, 超出有效范围", time.wave);
         return std::nullopt;
@@ -61,10 +61,13 @@ std::optional<__ATimeIter> __AOpQueueManager::Push(const ATime& time, __ABoolOpe
     int nowTime = ANowTime(time.wave);
     if (nowTime >= time.time) { // 现在要立即运行的操作
         _PrintLog(time, nowTime);
-        timeOp.operation();
+        if (runIfDue)
+            timeOp.operation();
         return std::nullopt; // 无法控制这种操作的运行状态
     }
 
+    static uint64_t nextId = 0; // 跨局不重置，避免旧句柄命中新操作
+    timeOp.id = ++nextId;
     auto ret = queues[time.wave].queue.emplace(time.time, std::move(timeOp));
     aLogger->Info("建立 时间-操作 {} 连接成功", time);
     return ret;
@@ -82,6 +85,7 @@ void __AOpQueueManager::RunOperation() {
                 break;
             if (iter->second.isStopped) // 此时间连接已经被废除
                 continue;
+            iter->second.isStopped = true; // 开始执行后不可再取消
             _PrintLog(ATime(wave, iter->first), queueNowTime);
             iter->second.operation();
             if (AGetPvzBase()->GameUi() != 3)
@@ -97,7 +101,7 @@ void __AOpQueueManager::UpdateRefreshTime(bool clearFuture) {
     int wave = mo->Wave(), gameClock = mo->GameClock();
 
     if (clearFuture)
-        for (int w = wave + 1; w < queues.size(); ++w)
+        for (int w = wave; w < queues.size(); ++w)
             queues[w].memRefreshTime = queues[w].calRefreshTime = __AOperationQueue::UNINIT;
 
     if (queues[wave].memRefreshTime == __AOperationQueue::UNINIT)
@@ -136,7 +140,7 @@ void __AOpQueueManager::AssumeWavelength(const std::vector<ATime>& lst) {
         queues[time.wave].isAssumed = true;
         _CalculateRefreshTime(time.wave);
         AConnect(ATime(time.wave + 1, -200), [=, this] {
-            _CheckAssumeWavelength(time.wave);
+            _CheckAssumeWavelength(time.wave, time.time);
         });
     }
 }
@@ -173,7 +177,7 @@ bool __AOpQueueManager::_CheckWavelength(const ATime& time) {
     return true;
 }
 
-void __AOpQueueManager::_CheckAssumeWavelength(int wave) {
+void __AOpQueueManager::_CheckAssumeWavelength(int wave, int assumed) {
     auto& currentQueue = queues[wave];
     auto& nextQueue = queues[wave + 1];
     auto currentRefreshTime = currentQueue.memRefreshTime;
@@ -189,17 +193,17 @@ void __AOpQueueManager::_CheckAssumeWavelength(int wave) {
             currentHp, refreshHp, refreshRatio * 100);
     } else {
         int trueWavelength = nextRefreshTime - currentRefreshTime;
-        if (trueWavelength != currentQueue.waveLength)
+        if (trueWavelength != assumed)
             errorMsg = std::format("但实际波长为 {}", trueWavelength);
     }
 
     if (!errorMsg.empty()) { // str 不为空说明有错误
-        // 将已经设置的 calRefreshTime 设置回 UNINIT
-        for (int w = wave + 1; w <= totalWave + 1; ++w) {
+        // 只清除失效的推算值，保留已实测的刷新时间
+        for (int w = wave + 1; w <= totalWave + 1 && queues[w].memRefreshTime == __AOperationQueue::UNINIT; ++w) {
             queues[w].calRefreshTime = __AOperationQueue::UNINIT;
             queues[w].isAssumed = false;
         }
-        aLogger->Error("AssumeWavelength : 您第 {} 波假定的波长为 {}, {}", wave, currentQueue.waveLength, errorMsg);
+        aLogger->Error("AssumeWavelength : 您第 {} 波假定的波长为 {}, {}", wave, assumed, errorMsg);
     }
 }
 

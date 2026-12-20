@@ -123,8 +123,9 @@ bool ALogger<AFile>::Clear() {
     if (!_outFile.good())
         return false;
     _outFile.close();
-    if (!__AOpenLogFile(_outFile, _fileName, std::ios::out) && aLogger != this) {
-        aLogger->Error("无法打开 {}", _fileName);
+    if (!__AOpenLogFile(_outFile, _fileName, std::ios::out)) {
+        if (aLogger && aLogger != this)
+            aLogger->Error("无法打开 {}", _fileName);
         return false;
     }
     return true;
@@ -154,7 +155,7 @@ ALogger<APvzGui>::ALogger() {
 }
 
 void ALogger<APvzGui>::_Output(ALogLevel level, std::string&& str) {
-    int lineCnt = 0;
+    int lineCnt = !str.empty() && str.back() != '\n';
     for (auto c : str)
         lineCnt += (c == '\n');
     _curBottom += lineCnt * _painter.GetFontSize();
@@ -167,9 +168,12 @@ void ALogger<APvzGui>::_ShowTick() {
     int x = _pixelDisplay.x;
     int y = _pixelDisplay.y;
     int eraseCnt = _displayList.size();
+    bool canDraw = eraseCnt && __ABasicPainter::IsOpen3dAcceleration();
     for (auto iter = _displayList.rbegin(); iter != _displayList.rend(); ++iter, --eraseCnt) {
         if (iter->gameClock + _remainTime < globalClock) // 持续时间到，需要删除
             break;
+        if (!canDraw)
+            continue;
         y -= _painter.GetFontSize() * iter->lineCnt;
         _painter.SetTextColor(_textColors[int(iter->level)]);
         _painter.SetRectColor(_rectColors[int(iter->level)]);
@@ -201,6 +205,7 @@ void ALogger<AMsgBox>::_BeforeScript() {
 bool ALogger<AConsole>::_isAllocateConsole = false;
 
 ALogger<AConsole>::ALogger() {
+    ++_consoleUsers;
     if (!_isAllocateConsole && AllocConsole()) {
         _isAllocateConsole = true;
         SetConsoleTitle(TEXT("AConsole"));
@@ -217,7 +222,7 @@ ALogger<AConsole>::ALogger() {
 }
 
 ALogger<AConsole>::~ALogger() {
-    if (_isAllocateConsole) {
+    if (--_consoleUsers == 0 && _isAllocateConsole) {
         fclose(stdout);
         _isAllocateConsole = false;
         FreeConsole();

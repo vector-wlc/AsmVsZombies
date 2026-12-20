@@ -213,6 +213,8 @@ aReplay.SetSaveDirPath("R:\\");
 ```
 
 ## 压缩存档
+请给 AvZ 指定一个独占的工作目录，例如 `R:\areplay`。录制和解压会直接覆盖数字目录下的同名存档、`info.txt` 和 `tickInfo.dat`，播放还会覆盖 `recover.dat`，不会弹出确认。压缩失败后，先移走保留的原文件和索引再开始下一次录制。
+
 此功能不建议和跳帧联合使用，此功能是为了避免存档过大的问题，但是会消耗 CPU 的性能，
 所以它应用于 **原始倍速下进行录制的功能**，使用压缩功能，可以使得存档的体积大幅降低，
 使用示例如下
@@ -251,9 +253,9 @@ public:
     virtual std::vector<std::string> GetCompressingList() = 0;
     // 得到正在解压的文件列表
     virtual std::vector<Info> GetDecompressingList() = 0;
-    // 得到已经压缩的文件列表，注意对象内部应该删除已经获取的文件列表
+    // 只返回压缩成功的源路径，取走后从内部列表删除
     virtual std::vector<std::string> GetCompressedList() = 0;
-    // 得到已经解压的文件列表，注意对象内部应该删除已经获取的文件列表
+    // 只返回解压成功的任务，取走后从内部列表删除
     virtual std::vector<Info> GetDecompressedList() = 0;
     // 等待压缩任务做完
     virtual void WaitForDone() = 0;
@@ -304,7 +306,7 @@ void AScript()
     // 可以配合 ImDisk 使用，体验更加
     compressor.SetFilePath("R:\\test.7z");
     aReplay.SetCompressor(compressor);
-    aReplay.SetSaveDirPath("R:\\");
+    aReplay.SetSaveDirPath("R:\\areplay");
     aReplay.SetMaxSaveCnt(INT_MAX);
     aReplay.StartRecord(10);
 

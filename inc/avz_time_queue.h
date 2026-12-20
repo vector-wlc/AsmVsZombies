@@ -10,6 +10,7 @@
 
 struct __ABoolOperation {
     AOperation operation;
+    uint64_t id = 0;
     bool isStopped = false;
 
     __ABoolOperation(const AOperation& operation)
@@ -39,7 +40,7 @@ public:
     std::vector<__AOperationQueue> queues;
     ATime startTime; // 脚本设定的开始时间
     int totalWave;
-    std::optional<__ATimeIter> Push(const ATime& time, __ABoolOperation&& timeOp);
+    std::optional<__ATimeIter> Push(const ATime& time, __ABoolOperation&& timeOp, bool runIfDue = true);
     void UpdateRefreshTime(bool clearFuture = false);
     void SetWavelength(const std::vector<ATime>& lst);
     void AssumeWavelength(const std::vector<ATime>& lst);
@@ -61,7 +62,7 @@ protected:
     static std::optional<int> _GetNextWaveCountdown();
     void _PrintLog(const ATime& time, int nowTime);
     bool _CheckWavelength(const ATime& time);
-    void _CheckAssumeWavelength(int wave);
+    void _CheckAssumeWavelength(int wave, int assumed);
     void _CalculateRefreshTime(int startWave);
     void _RecordRefresh(int wave, int refreshTime);
     virtual void _BeforeScript() override;

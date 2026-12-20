@@ -3,9 +3,10 @@
 
 #include "avz_tick_runner.h"
 #include <algorithm>
-#include <atomic>
+#include <condition_variable>
 #include <map>
 #include <mutex>
+#include <set>
 #include <thread>
 
 class AAbstractCompressor {
@@ -23,9 +24,9 @@ public:
     virtual std::vector<std::string> GetCompressingList() = 0;
     // 得到正在解压的文件列表
     virtual std::vector<Info> GetDecompressingList() = 0;
-    // 得到已经压缩的文件列表，注意对象内部应该删除已经获取的文件列表
+    // 只返回压缩成功的源路径，取走后从内部列表删除
     virtual std::vector<std::string> GetCompressedList() = 0;
-    // 得到已经解压的文件列表，注意对象内部应该删除已经获取的文件列表
+    // 只返回解压成功的任务，取走后从内部列表删除
     virtual std::vector<Info> GetDecompressedList() = 0;
     // 等待压缩任务做完
     virtual void WaitForDone() = 0;
@@ -41,10 +42,11 @@ protected:
 
 class A7zCompressor : public AAbstractCompressor,
                       public AOrderedBeforeScriptHook<-1>, //
-                      public AOrderedExitFightHook<-1> {
+                      public AOrderedExitFightHook<-1>,
+                      public AOrderedBeforeExitHook<-1> {
 public:
     A7zCompressor(const std::string& path);
-    virtual ~A7zCompressor() {};
+    ~A7zCompressor() override { _Shutdown(); }
     virtual void Compress(const std::string& inPath) override;
     virtual void Decompress(const std::string& srcPath, const std::string& dstPath) override;
     virtual std::vector<std::string> GetCompressingList() override;
@@ -72,8 +74,11 @@ public:
 
 protected:
     virtual void _BeforeScript() override;
-    virtual void _ExitFight() override;
-    static void _RunExe(const std::string& exe, const std::string& cmd);
+    void _ExitFight() override { _Shutdown(); }
+    void _BeforeExit() override { _Shutdown(); }
+    bool _Start();
+    void _Shutdown();
+    static bool _RunExe(const std::string& exe, const std::string& cmd);
     static constexpr auto DEFAULT_CMD = "a -aoa -mx=";
     std::string _7zPath = "7z";
     std::deque<std::string> _compressList;
@@ -88,10 +93,10 @@ protected:
     std::condition_variable _compressCv;
     std::condition_variable _decompressCv;
     std::condition_variable _waitDoneCv;
-    std::atomic<bool> _isRunning = true;
+    bool _isRunning = false;
 };
 
-class AReplay : public AOrderedExitFightHook<-2> {
+class AReplay : public AOrderedExitFightHook<-2>, public AOrderedBeforeExitHook<-2> {
 public:
     struct TickInfo {
         ACursor cursor;
@@ -192,18 +197,23 @@ public:
 
 protected:
     virtual void _ExitFight() override { Stop(); }
-    void _ReadInfo();
-    void _WriteInfo();
-    void _SaveTickInfo();
+    void _BeforeExit() override { Stop(); }
+    bool _BeginSession();
+    bool _ReadInfo(int64_t startIdx);
+    bool _WriteInfo();
+    bool _SaveTickInfo();
     void _LoadTickInfo();
     void _LoadPvzState();
     void _RecordTick();
     void _PlayTick();
     void _ShowTickInfo();
     bool _PreparePack(int64_t tick);
-    void _CompressTailFiles();
+    void _TrackPack(const std::string& path);
+    void _RemovePack(std::string path);
+    void _CollectPacks();
+    bool _CompressTailFiles();
     void _ClearDatFiles();
-    void _ClearAllFiles();
+    void _ClearAllFiles(bool keepFiles = false);
     static constexpr auto _MAX_SAVE_CNT_KEY = "maxSaveCnt";
     static constexpr auto _PACK_TICK_CNT_KEY = "packTickCnt";
     static constexpr auto _END_IDX_KEY = "endIdx";
@@ -214,12 +224,13 @@ protected:
     static constexpr auto _TICK_INFO_FILE_STR = "tickInfo.dat";
     int _recordInterval = 10;
     int _playInterval = 10;
+    int _playCounter = 0;
     int64_t _maxSaveCnt = 2000;
     int64_t _playIdx = 0;
     int64_t _startIdx = 0;
     int64_t _endIdx = 0;
     int64_t _maxSavePackCnt = 20;
-    int _lastPackIdx = INT_MIN;
+    int64_t _lastPackIdx = -1;
     int _showPosX = 0;
     int _showPosY = 0;
     bool _isInterpolate = true;
@@ -229,6 +240,9 @@ protected:
     ATickRunner _infoTickRunner;
     State _state = REST;
     std::string _savePath;
+    std::set<std::string> _packs;
+    std::set<std::string> _pending;
+    std::set<std::string> _created;
     APainter _painter;
     AAbstractCompressor* _compressor = nullptr;
     std::map<int, TickInfo> _tickInfos;
@@ -242,6 +256,7 @@ protected:
     uint8_t _zombieSpawnCodeRecover = 0x74;
     int _cursorLastPressType = INT_MIN;
     int _lastWave = INT_MIN;
+    int _lastRefreshCountdown = INT_MIN;
 };
 
 inline AReplay aReplay;

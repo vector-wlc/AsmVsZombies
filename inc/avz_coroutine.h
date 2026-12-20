@@ -11,9 +11,7 @@ public:
         _handleSet.emplace(handle.address());
     }
 
-    static void Remove(std::coroutine_handle<> handle) {
-        _handleSet.erase(handle.address());
-    }
+    static void Resume(std::coroutine_handle<> handle);
 
 protected:
     static std::unordered_set<void*> _handleSet;
@@ -34,7 +32,7 @@ public:
 
     bool await_ready() const;
     void await_resume();
-    void await_suspend(std::coroutine_handle<> handle);
+    bool await_suspend(std::coroutine_handle<> handle);
 
 private:
     ATime _time;
@@ -50,6 +48,7 @@ struct __ACoNodiscard ACoroutine {
 #undef __ACoNodiscard
     struct promise_type {
         std::shared_ptr<std::function<ACoroutine()>> ptr;
+        std::exception_ptr exception;
         __AWait await_transform(int delayTime);
         __AWait await_transform(const ATime& time) {
             return time;
@@ -66,9 +65,9 @@ struct __ACoNodiscard ACoroutine {
             return std::suspend_always {};
         }
         auto final_suspend() noexcept {
-            return std::suspend_never {};
+            return std::suspend_always {};
         }
-        void unhandled_exception() {}
+        void unhandled_exception() noexcept { exception = std::current_exception(); }
         void return_void() {}
         ~promise_type();
     };
@@ -79,7 +78,7 @@ struct __ACoNodiscard ACoroutine {
 
     void SetPtr(std::shared_ptr<std::function<ACoroutine()>>& ptr) {
         _handle.promise().ptr = ptr;
-        _handle.resume();
+        __ACoHandleManager::Resume(_handle);
     }
 
 protected:

@@ -5,6 +5,7 @@
 
 #define __ADefineHookClass(HookName)                                                      \
     class __APublic##HookName##Hook {                                                     \
+        __ADeleteCopyAndMove(__APublic##HookName##Hook);                                  \
     public:                                                                               \
         using HookContainer = std::multimap<int, __APublic##HookName##Hook*>;             \
         __APublic##HookName##Hook(int runOrder);                                          \
@@ -119,7 +120,7 @@ template <typename FirstHook, typename... OthersHook>
     requires(FirstHook::HOOK_ORDER > INT_MIN)
 class __AMinHookT {
 public:
-    static constexpr int VALUE = std::min(FirstHook::HOOK_ORDER, __AMaxHookT<OthersHook...>::VALUE);
+    static constexpr int VALUE = std::min(FirstHook::HOOK_ORDER, __AMinHookT<OthersHook...>::VALUE);
 };
 
 template <typename FirstHook>

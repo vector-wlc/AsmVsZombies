@@ -97,18 +97,18 @@ private:
 
 public:
     explicit AWave(auto&&... args)
-        requires(sizeof...(args) > 0)
+        requires(sizeof...(args) > 1 || (!std::same_as<std::remove_cvref_t<decltype(args)>, AWave> || ...))
     {
         (AppendWaves(std::forward<decltype(args)>(args)), ...);
     }
 
     AWave operator%(int phase) const {
-        if (!_waves.empty() && _waves[0] < 0) {
-            AWave ret = *this;
+        AWave ret = *this;
+        if (!_waves.empty() && _waves[0] < 0)
             ret._waves[0] = -phase;
-            return ret;
-        } else
-            return AWave(-phase, *this);
+        else
+            ret._waves.insert(ret._waves.begin(), -phase);
+        return ret;
     }
 
     friend AWave operator,(AWave lhs, const AWave& rhs) {

@@ -526,8 +526,8 @@ struct std::formatter<APlantType> {
     }
 
     auto format(APlantType p, auto& ctx) const {
-        bool isImitator = (p >= AIMITATOR);
-        int idx = isImitator ? (p - AIMITATOR) : p;
+        bool isImitator = (p >= AM_PEASHOOTER);
+        int idx = isImitator ? (p - AM_PEASHOOTER) : p;
         if (idx < 0 || idx >= 50) {
             idx = 49; // 未知
         }

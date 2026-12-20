@@ -1,11 +1,26 @@
 #include "libavz.h"
 
+bool __ATickManager::CheckArgs(int runMode, int priority) {
+    constexpr int PRI_MAX = PRIORITY_SIZE / 2;
+    if (runMode < 0 || runMode >= ATickRunner::__COUNT) {
+        aLogger->Error("帧运行模式 {} 不合法", runMode);
+        return false;
+    }
+    if (priority < -PRI_MAX || priority > PRI_MAX) {
+        aLogger->Error("优先级设置范围为 [{}, {}], 您设置的优先级数值为 {}, 已溢出", -PRI_MAX, PRI_MAX, priority);
+        return false;
+    }
+    return true;
+}
+
 void __ATickManager::RunQueue() {
     for (auto&& pool : _priQue) {
         // 不用这种遍历如果中途新增了元素可能会访问非法内存
         for (std::size_t idx = 0; idx < pool.Size(); ++idx)
-            if (pool.IsAlive(idx) && pool[idx].isRunning)
-                pool[idx].operation();
+            if (pool.IsAlive(idx) && pool[idx].isRunning) {
+                auto op = pool[idx].operation; // 回调中可能停止自己并复用当前槽
+                (*op)();
+            }
     }
 }
 

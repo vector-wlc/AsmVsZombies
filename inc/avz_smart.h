@@ -146,6 +146,7 @@ class APlantFixer : public ATickRunnerWithNoStart {
 
 protected:
     bool _isUseCoffee = false;
+    uint32_t _pendingCoffee = 0;
     int _plantType;
     int _fixHp = 0;
     int _coffeeSeedIdx;
@@ -210,6 +211,8 @@ public:
     // 是否使用咖啡豆
     void SetIsUseCoffee(bool isUseCoffee) {
         _isUseCoffee = isUseCoffee;
+        if (!isUseCoffee)
+            _pendingCoffee = 0;
     }
 };
 

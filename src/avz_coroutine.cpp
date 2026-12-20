@@ -2,6 +2,18 @@
 
 std::unordered_set<void*> __ACoHandleManager::_handleSet;
 
+void __ACoHandleManager::Resume(std::coroutine_handle<> handle) {
+    _handleSet.erase(handle.address());
+    auto co = std::coroutine_handle<ACoroutine::promise_type>::from_address(handle.address());
+    co.resume();
+    if (!co.done())
+        return;
+    auto exception = co.promise().exception;
+    co.destroy();
+    if (exception)
+        std::rethrow_exception(exception);
+}
+
 void __ACoHandleManager::_ExitFight() {
     // 唤醒所有协程
     for (auto&& handle : _handleSet)
@@ -31,25 +43,22 @@ void __AWait::await_resume() {
         AExitFight();
 }
 
-void __AWait::await_suspend(std::coroutine_handle<> handle) {
+bool __AWait::await_suspend(std::coroutine_handle<> handle) {
     AWaitForFight();
-    __ACoHandleManager::Add(handle);
+    auto resume = [handle] { __ACoHandleManager::Resume(handle); };
     if (_time.wave == -1) { // pred 形式
         auto tickRunner = std::make_shared<ATickRunner>();
-        tickRunner->Start([handle, pred = std::move(_predication), tickRunner] {
-            if(pred()) {
-                __ACoHandleManager::Remove(handle);
-                handle.resume();
+        tickRunner->Start([resume, pred = std::move(_predication), tickRunner] {
+            if (pred()) {
                 tickRunner->Stop();
-            } }, false);
-    } else { // time 形式
-        auto func = [handle] {
-            __ACoHandleManager::Remove(handle);
-            handle.resume();
-        };
-        if (!AConnect(_time, func))
-            func();
+                resume();
+            }
+        }, false);
+    } else if (!__aOpQueueManager.Push(_time, __ABoolOperation(resume), false)) {
+        return false; // 等待入战期间可能已到时，由协程自身继续执行
     }
+    __ACoHandleManager::Add(handle);
+    return true;
 }
 
 __AWait ACoroutine::promise_type::await_transform(int delayTime) {

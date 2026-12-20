@@ -1,7 +1,11 @@
 #include "libavz.h"
 
 void AClickSeed(int seedIndex) {
-    auto seed = AGetMainObject()->SeedArray() + seedIndex - 1;
+    auto board = AGetMainObject();
+    auto seeds = board ? board->SeedArray() : nullptr;
+    if (!seeds || seedIndex < 1 || seedIndex > seeds->Count())
+        return;
+    auto seed = seeds + seedIndex - 1;
     AAsm::MouseClick(int(seed->Abscissa() + seed->Width() / 2),
         int(seed->Ordinate() + seed->Height() / 2), 1);
 }
@@ -16,22 +20,17 @@ void AShovel(int row, float col, int targetType) {
         targetType -= AM_PEASHOOTER;
     }
 
-    AAsm::ReleaseMouse();
     auto [x, y] = AGridToCoordinate(row, col);
     if (targetType == ACOFFEE_BEAN)
         y -= 30;
     else if (targetType == -2 || targetType == APUMPKIN)
         y += 30;
 
-    if (targetType >= 0 && !AGetPlantPtr(row, col, targetType))
+    if (targetType >= 0 && !AGetPlantPtr(row, int(col + 0.5), targetType))
         return;
 
     aLogger->Info("Shovel {}", APosition(row, col));
-    for (int i = 0; i < 10; ++i)
-        ALeftClick(x, y);
-    AAsm::ReleaseMouse();
     AAsm::ShovelPlant(x, y);
-    AAsm::ReleaseMouse();
 }
 
 void AShovel(int row, float col, bool pumpkin) {

@@ -1,13 +1,21 @@
 #include "libavz.h"
 
+__ABoolOperation* ATimeConnectHandle::_FindPending() const {
+    auto& manager = __aOpQueueManager;
+    if (!_id || !manager.isInitialized || std::size_t(_time.wave) >= manager.queues.size())
+        return nullptr;
+    auto [it, end] = manager.queues[_time.wave].queue.equal_range(_time.time);
+    for (; it != end; ++it)
+        if (it->second.id == _id && !it->second.isStopped)
+            return &it->second;
+    return nullptr;
+}
+
 void ATimeConnectHandle::Stop() {
-    if (_iter) {
-        if (ANowTime(_time.wave) < _time.time) { // 操作尚未运行
-            (*_iter)->second.isStopped = true;
-            return;
-        }
-    }
-    aLogger->Warning("时间连接 {} 已失效, Stop 无效调用", _time);
+    if (auto op = _FindPending())
+        op->isStopped = true;
+    else
+        aLogger->Warning("时间连接 {} 已失效, Stop 无效调用", _time);
 }
 
 std::vector<std::string> __AKeyManager::_keyVec;

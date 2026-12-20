@@ -1185,6 +1185,11 @@ public:
     __ANodiscard int& MouseOrdinate() noexcept {
         return MRef<int>(0xe4);
     }
+
+    // 窗口当前按下的鼠标按键，左、右、中键分别占低三位。
+    __ANodiscard int& DownButtons() noexcept {
+        return MRef<int>(0xe8);
+    }
 };
 
 struct ASelectCardUi_m : public APvzStruct {
@@ -1232,15 +1237,50 @@ struct AMouse : public APvzStruct {
     __ADeleteCopyAndMove(AMouse);
 
 public:
+    enum CursorType {
+        CURSOR_NORMAL = 0,
+        CURSOR_SEED = 1,
+        CURSOR_COIN_SEED = 2,
+        CURSOR_SHOVEL = 6,
+        CURSOR_HAMMER = 7,
+        CURSOR_COB = 8,
+    };
+
+    // CursorObject 中的手持状态，不含鼠标坐标、锤子动画和预览。
+    struct Selection {
+        int seedIndex = -1; // 从 0 开始
+        int seedType = -1;
+        int imitatorType = -1;
+        int type = CURSOR_NORMAL;
+        uint32_t coinId = 0;
+        uint32_t glovePlantId = 0;
+        uint32_t duplicatorPlantId = 0;
+        uint32_t cobId = 0;
+    };
+    static_assert(sizeof(Selection) == 0x20);
+
+    __ANodiscard Selection& HeldItem() noexcept {
+        return MRef<Selection>(0x24);
+    }
+
     // 鼠标上物品的类型
     __ANodiscard int& Type() noexcept {
-        return MRef<int>(0x30);
+        return HeldItem().type;
+    }
+
+    __ANodiscard bool IsHoldingSeed(int index) noexcept {
+        return Type() == CURSOR_SEED && HeldItem().seedIndex == index;
+    }
+
+    __ANodiscard bool IsHoldingCob(uint32_t id) noexcept {
+        return Type() == CURSOR_COB && HeldItem().cobId == id;
     }
 
     __ANodiscard int& Abscissa() noexcept {
         return MRef<int>(0x8);
     }
 
+    // 兼容旧接口，实际存储的是选中炮的 PlantID。
     __ANodiscard uintptr_t& CannonAddress() noexcept {
         return MRef<uintptr_t>(0x40);
     }

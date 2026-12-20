@@ -221,11 +221,6 @@ public:
         Shuffle(container.begin(), container.end());
     }
 
-    template <typename T>
-    void Shuffle(std::initializer_list<T> ls) {
-        Shuffle(ls.begin(), ls.end());
-    }
-
     auto&& GetEngine() {
         return _engine;
     }

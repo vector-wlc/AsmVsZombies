@@ -3,10 +3,10 @@
 #define __ADefineHookClassFuncs(HookName)                                                    \
     __APublic##HookName##Hook::__APublic##HookName##Hook(int runOrder)                       \
     {                                                                                        \
-        __ARegisterInitOp([this] {                                                           \
-            this->_isRunAll = false;                                                         \
-            this->_isRun = false;                                                            \
-        });                                                                                  \
+        [[maybe_unused]] static const bool registered = [] {                                  \
+            __ARegisterInitOp(Reset);                                                        \
+            return true;                                                                     \
+        }();                                                                                 \
         _iter = _GetHookContainer().emplace(runOrder, this);                                 \
     }                                                                                        \
     __APublic##HookName##Hook::~__APublic##HookName##Hook()                                  \

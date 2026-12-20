@@ -34,6 +34,8 @@ public:
         int vecIndex = -1;
         int fireTime = 0;
         bool isWritable = true;
+        AGrid grid{};
+        uint32_t id = 0;
     };
 
     // 选用顺序控制模式
@@ -266,7 +268,7 @@ public:
     __ANodiscard static int GetRoofFlyTime(int cobCol, float dropCol);
 
 protected:
-    static std::unordered_set<int> _lockSet; // 锁定的炮
+    static std::unordered_set<uint32_t> _lockSet; // 锁定的炮的 ID
     static ATickRunner _tickRunner;
     static constexpr RoofFlyTime _flyTimeData[8] = {
         {515, 359},
@@ -280,14 +282,14 @@ protected:
     };
     std::vector<int> _indexVec;     // 炮的内存位置
     std::vector<AGrid> _gridVec;    // 炮列表，记录炮的信息
-    int _next;                      // 记录当前即将发射的下一门炮
+    int _next = 0;                  // 记录当前即将发射的下一门炮
     SequentialMode _sequentialMode; // 顺序模式
     LastestMsg _lastestMsg;         // 最近一颗发炮的信息
 
     void _Skip(int n);
 
     // 基础发炮函数
-    static void _BasicFire(int cobIndex, int dropRow, float dropCol);
+    static bool _BasicFire(int cobIndex, int dropRow, float dropCol);
 
     // 延迟发炮
     static void _DelayFire(int delayTime, int cobIndex, int row, float col);
@@ -296,7 +298,7 @@ protected:
     int _RecoverBasicFire(int row, float col, bool isRoof);
 
     // 得到炮列表中的炮恢复时间
-    // return NO_EXIST_RECOVER_TIME :  can't find cob index
+    // 不存在返回 NO_EXIST_RECOVER_TIME，已锁定返回 -1
     int _GetRecoverTimeVec();
 
     // 更新下一门要发射的炮
@@ -311,6 +313,8 @@ protected:
         if (_lastestMsg.isWritable) {
             _lastestMsg.fireTime = fireTime;
             _lastestMsg.vecIndex = index;
+            _lastestMsg.grid = _gridVec[index];
+            _lastestMsg.id = AGetMainObject()->PlantArray()[_indexVec[index]].Id();
         }
     }
 

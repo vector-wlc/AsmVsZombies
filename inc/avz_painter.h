@@ -45,7 +45,7 @@ struct __AD3dInfo {
 };
 
 struct __ATextInfo : public __AD3dInfo {
-    HFONT HFont;
+    HFONT HFont = nullptr;
     int fontW;
     int fontH;
     int fontG;
@@ -154,7 +154,7 @@ public:
         return painters;
     }
 
-    __ATextInfo textInfo;
+    __ATextInfo textInfo{};
     int fontSize = 20;
     std::size_t maxQueueSize = 1e4;
     std::wstring fontName = L"宋体";

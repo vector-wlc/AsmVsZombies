@@ -203,6 +203,8 @@ void AAsm::MouseMove(int x, int y) {
 }
 
 void AAsm::Fire(int x, int y, int rank) {
+    auto board = AGetMainObject();
+    auto id = board->PlantArray()[rank].Id();
     asm volatile(
         "movl 0x6a9ec0, %%eax;"
         "movl 0x768(%%eax), %%edi;"
@@ -215,32 +217,105 @@ void AAsm::Fire(int x, int y, int rank) {
         "call *%%edx;"
         :
         : [x] "rm"(x), [y] "rm"(y), [rank] "rm"(rank)
-        : ASaveAllRegister);
+        : ASaveAllRegister, "memory", "cc");
+    if (board->MouseAttribution()->IsHoldingCob(id))
+        ReleaseMouse();
+}
+
+namespace {
+// 脚本只在一次用卡或铲除期间借用光标，不把玩家拿着的卡退回卡槽或地面。
+class ScopedCursor {
+    __ADeleteCopyAndMove(ScopedCursor);
+
+public:
+    ScopedCursor(AMainObject* board, AMouse::CursorType type, int seedIndex = -1)
+        : _board(board), _mouse(board->MouseAttribution()), _saved(_mouse->HeldItem()) {
+        // 使用同一张卡时沿用玩家已经拿起的卡。
+        if (seedIndex >= 0 && _mouse->IsHoldingSeed(seedIndex))
+            return;
+        _mouse->HeldItem() = {};
+        _mouse->Type() = type;
+    }
+
+    void OnPlantResult(int index, bool planted) {
+        if (_saved.type != AMouse::CURSOR_SEED || index != _saved.seedIndex)
+            return;
+        if (planted) {
+            _saved = _mouse->HeldItem(); // 卡已消耗，保留原版种植后的光标。
+        } else if (!_mouse->IsHoldingSeed(index)) {
+            // 点到场外时，原版会清空光标并重新激活卡槽。恢复玩家手持前需将该槽设回未激活状态。
+            _board->SeedArray()[index].IsUsable() = false;
+        }
+    }
+
+    void OnShovel() {
+        if (_saved.type != AMouse::CURSOR_COB)
+            return;
+        // 由原版决定铲掉哪株植物，只有选中的炮被铲掉才取消准星。
+        auto cob = APlant::FromId(_saved.cobId);
+        if (!cob || cob->IsDisappeared())
+            _saved = {};
+    }
+
+    ~ScopedCursor() {
+        if (AGetMainObject() != _board || _board->MouseAttribution() != _mouse)
+            return;
+        // 脚本种植失败后可能仍拿着另一张卡，先归还它。
+        if (_mouse->Type() == AMouse::CURSOR_SEED
+            && (_saved.type != AMouse::CURSOR_SEED || !_mouse->IsHoldingSeed(_saved.seedIndex)))
+            AAsm::ReleaseMouse();
+        _mouse->HeldItem() = _saved;
+        AAsm::UpdateMousePos();
+        if (_saved.type == AMouse::CURSOR_SEED || _saved.type == AMouse::CURSOR_COIN_SEED)
+            AAsm::UpdateCursorObjectAndPreview();
+    }
+
+private:
+    AMainObject* _board;
+    AMouse* _mouse;
+    AMouse::Selection _saved;
+};
 }
 
 void AAsm::PlantCard(int x, int y, int index) {
+    auto board = AGetMainObject();
+    if (index < 0 || index >= board->SeedArray()->Count())
+        return;
+    auto mouse = board->MouseAttribution();
+    ScopedCursor cursor(board, AMouse::CURSOR_NORMAL, index);
+    if (!mouse->IsHoldingSeed(index)) {
+        auto packet = (board->SeedArray() + index)->MVal<void*>(0x28);
+        // SeedPacket::MouseDown
+        asm volatile(
+            "pushl %[packet];"
+            "movl $0x488590, %%ecx;"
+            "call *%%ecx;"
+            :
+            : [packet] "rm"(packet)
+            : ASaveAllRegister, "memory", "cc");
+        if (!mouse->IsHoldingSeed(index))
+            return;
+    }
+
+    auto nextPlant = board->PlantNext();
+    auto nextZombie = board->ZombieNext();
+    // Board::MouseDownWithPlant
     asm volatile(
-        "movl 0x6a9ec0, %%eax;"
-        "movl 0x768(%%eax), %%edi;"
         "pushl %[y];"
         "pushl %[x];"
-        "pushl %%edi;"
-        "movl 0x144(%%edi), %%eax;"
-        "imull $0x50, %[index], %%ecx;"
-        "addl %%ecx, %%eax;"
-        "addl $0x28, %%eax;"
-        "pushl %%eax;"
-        "movl $0x488590, %%ecx;"
-        "call *%%ecx;"
+        "pushl %[board];"
         "movl $0x1, %%ecx;"
         "movl $0x40fd30, %%edx;"
         "call *%%edx;"
         :
-        : [x] "rm"(x), [y] "rm"(y), [index] "rm"(index)
-        : ASaveAllRegister);
+        : [x] "rm"(x), [y] "rm"(y), [board] "rm"(board)
+        : ASaveAllRegister, "memory", "cc");
+    cursor.OnPlantResult(index, board->PlantNext() != nextPlant || board->ZombieNext() != nextZombie);
 }
 
 void AAsm::ShovelPlant(int x, int y) {
+    // 原版命中检测读取光标类型，手持铲子时会跳过收集物。
+    ScopedCursor cursor(AGetMainObject(), AMouse::CURSOR_SHOVEL);
     asm volatile(
         "pushl $0x6;"
         "pushl $0x1;"
@@ -252,7 +327,22 @@ void AAsm::ShovelPlant(int x, int y) {
         "call *%%ebx;"
         :
         : [x] "rm"(x), [y] "rm"(y)
-        : ASaveAllRegister);
+        : ASaveAllRegister, "memory", "cc");
+    cursor.OnShovel();
+}
+
+void AAsm::CollectItem(AItem* item) {
+    if (!item || !item->MPtr<AMainObject>(4))
+        return;
+    // Coin::MouseDown(1)，原版只接收点击次数和收集物指针。
+    asm volatile(
+        "movl %[item], %%ecx;"
+        "pushl $0x1;"
+        "movl $0x432c00, %%eax;"
+        "call *%%eax;"
+        :
+        : [item] "rm"(item)
+        : ASaveAllRegister, "memory", "cc");
 }
 
 void AAsm::ChooseCard(int cardType) {
@@ -333,7 +423,7 @@ void AAsm::ReleaseMouse() {
         "call *%%edx;"
         :
         :
-        : ASaveAllRegister);
+        : ASaveAllRegister, "memory", "cc");
 }
 
 int AAsm::GridToAbscissa(int row, int col) {
@@ -414,13 +504,16 @@ APlant* AAsm::PutPlant(int row, int col, APlantType type) {
 }
 
 void AAsm::RemovePlant(APlant* plant) {
+    auto id = plant->Id();
     asm volatile(
         "pushl %[plant];"
         "movl $0x4679b0, %%edx;"
         "call *%%edx;"
         :
         : [plant] "rm"(plant)
-        : ASaveAllRegister);
+        : ASaveAllRegister, "memory", "cc");
+    if (AGetMainObject()->MouseAttribution()->IsHoldingCob(id))
+        ReleaseMouse();
 }
 
 void AAsm::KillZombie(AZombie* zombie) {
@@ -503,6 +596,15 @@ void AAsm::LoadFromMemory(void*& p) {
 }
 
 bool AAsm::IsSeedUsable(ASeed* seed) {
+    auto board = AGetMainObject();
+    auto packet = seed->MVal<uint8_t*>(0x28);
+    alignas(4) uint8_t copy[sizeof(ASeed)];
+    if (board->MouseAttribution()->IsHoldingSeed(seed - board->SeedArray())) {
+        // 只让 CanPickUp 在副本上看到激活状态，保留其阳光、升级前置等检查。
+        std::copy_n(packet, sizeof(copy), copy);
+        copy[0x48] = 1;
+        packet = copy;
+    }
     bool ret;
     asm volatile(
         "movl %[ptr], %%esi;"
@@ -510,8 +612,8 @@ bool AAsm::IsSeedUsable(ASeed* seed) {
         "call *%%eax;"
         "movb %%al, %[ret];"
         : [ret] "=rm"(ret)
-        : [ptr] "rm"((char*)seed + 0x28)
-        : "esp", "eax", "ecx", "edx", "esi");
+        : [ptr] "rm"(packet)
+        : "esp", "eax", "ecx", "edx", "esi", "memory", "cc");
     return ret;
 }
 
@@ -539,7 +641,7 @@ void AAsm::UpdateMousePos() {
         "call *%%ecx;"
         :
         :
-        : ASaveAllRegister);
+        : ASaveAllRegister, "memory", "cc");
 }
 
 void AAsm::MakePvzString(const char* str, void* strObj) {

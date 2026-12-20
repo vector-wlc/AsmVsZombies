@@ -43,6 +43,9 @@ public:
     // 铲除函数
     static void ShovelPlant(int x, int y);
 
+    // 直接点击指定收集物，不经过窗口的鼠标事件
+    static void CollectItem(AItem* item);
+
     // 选择卡片
     static void ChooseCard(int card_type);
 

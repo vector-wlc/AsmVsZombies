@@ -36,31 +36,34 @@ void AItemCollector::Start() {
 }
 
 void AItemCollector::_Run() {
-    if (AGetMainObject()->GameClock() % _timeInterval != 0)
-        return;
-    int mouseItem = AGetMainObject()->MouseAttribution()->Type();
-    if (mouseItem != 0 && mouseItem != 7) // 7 = 锤子
+    auto board = AGetMainObject();
+    if (board->GameClock() % _timeInterval != 0 || AGameIsPaused())
         return;
 
+    int cursor = board->MouseAttribution()->Type();
+    // 掉落卡片和关卡奖励等可能接管光标或离开战斗，留到玩家空手时再收集。
+    bool allowSpecial = (cursor == AMouse::CURSOR_NORMAL || cursor == AMouse::CURSOR_HAMMER)
+        && AGetPvzBase()->MouseWindow()->DownButtons() == 0;
     AItem* collectItem = nullptr;
     for (auto& item : aAliveItemFilter) {
-        if (!_types[item.Type()])
+        int type = item.Type();
+        if (type < 1 || type >= _TYPE_SIZE || !_types[type] || (type > 6 && !allowSpecial))
+            continue;
+        if (item.Abscissa() < 0 || item.Ordinate() < 70)
             continue;
         collectItem = &item;
-        if (ARangeIn(item.Type(), {4, 5, 6})) // 优先采集阳光
+        if (ARangeIn(type, {4, 5, 6})) // 优先采集阳光
             break;
     }
     if (!collectItem) // 没有要收集的物品
         return;
 
-    float itemX = collectItem->Abscissa();
-    float itemY = collectItem->Ordinate();
-    if (itemX >= 0.0 && itemY >= 70) {
-        AAsm::ReleaseMouse();
-        int x = static_cast<int>(itemX + 30);
-        int y = static_cast<int>(itemY + 30);
-        ALeftClick(x, y);
-        if (AGetMainObject()) // 以防 LeftClick 意外退出战斗界面
+    auto seedId = collectItem->Type() == 16 ? collectItem->Id() : 0;
+    AAsm::CollectItem(collectItem);
+    // 维持掉落卡片原有的拿起再放下行为，只归还收集器刚拿起的卡片。
+    if (seedId && AGetMainObject() == board) {
+        auto& held = board->MouseAttribution()->HeldItem();
+        if (held.type == AMouse::CURSOR_COIN_SEED && held.coinId == seedId)
             AAsm::ReleaseMouse();
     }
 }
@@ -172,10 +175,8 @@ void AIceFiller::Coffee(int row, int col) {
     for (int i = _tempIceGridVec.size() - 1; i >= 0; --i) {
         if (ice != nullptr)
             break;
-        if (icePtrs[i] != nullptr) {
+        if (icePtrs[i] != nullptr)
             ice = icePtrs[i];
-            _tempIceGridVec.erase(_tempIceGridVec.begin() + i);
-        }
     }
 
     // 尝试使用存冰列表
@@ -197,9 +198,12 @@ void AIceFiller::Coffee(int row, int col) {
         aLogger->Error("Coffee : 未找到可用的存冰");
         return;
     }
-    AAsm::ReleaseMouse();
-    ACard(_coffeeSeedIdx + 1, ice->Row() + 1, ice->Col() + 1);
-    AAsm::ReleaseMouse();
+    AGrid grid{ice->Row() + 1, ice->Col() + 1};
+    if (ACard(_coffeeSeedIdx + 1, grid.row, grid.col)) {
+        auto it = std::find(_tempIceGridVec.rbegin(), _tempIceGridVec.rend(), grid);
+        if (it != _tempIceGridVec.rend())
+            _tempIceGridVec.erase(it.base() - 1);
+    }
 }
 
 void AIceFiller::Coffee() {
@@ -247,9 +251,10 @@ void APlantFixer::_UseSeed(int seed_index, int row, float col,
         // 但是 {_plantType} 会转成 int
         ARemovePlant(row, col, {_plantType, _plantType});
     }
-    ACard(seed_index + 1, row, col);
-    if (_isUseCoffee)
-        ACard(_coffeeSeedIdx + 1, row, col);
+    auto plant = ACard(seed_index + 1, row, col);
+    if (plant && _isUseCoffee && (plant->Type() == AIMITATOR
+            || (plant->IsSleeping() && !ACard(_coffeeSeedIdx + 1, row, col))))
+        _pendingCoffee = plant->Id();
 }
 
 void APlantFixer::_GetSeedList() {
@@ -280,6 +285,7 @@ void APlantFixer::Start(int plantType, const std::vector<AGrid>& lst,
     }
 
     _plantType = plantType;
+    _pendingCoffee = 0;
     _fixHp = fixHp;
     _GetSeedList();
     // 如果没有给出列表信息
@@ -295,18 +301,31 @@ void APlantFixer::_Run() {
     if (usableSeedIndexIter == _seedIdxVec.end())
         return;
 
+    int coffeeCost = 0;
     if (_isUseCoffee) {
         if (_coffeeSeedIdx == -1)
             return;
         auto coffeeSeed = AGetMainObject()->SeedArray() + _coffeeSeedIdx;
         if (!AIsSeedUsable(coffeeSeed))
             return;
+        if (auto plant = APlant::FromId(_pendingCoffee); plant && __AFilterTrait<APlant>::IsAlive(plant)) {
+            if (plant->Type() == AIMITATOR)
+                return;
+            if (plant->Type() == _plantType && plant->IsSleeping()) {
+                if (ACard(_coffeeSeedIdx + 1, plant->Row() + 1, plant->Col() + 1))
+                    _pendingCoffee = 0;
+                return;
+            }
+        }
+        _pendingCoffee = 0;
+        coffeeCost = AGetSeedSunVal(coffeeSeed);
     }
 
     do {
         auto seedMemory = AGetMainObject()->SeedArray();
         seedMemory += *usableSeedIndexIter;
-        if (AIsSeedUsable(seedMemory))
+        if (AIsSeedUsable(seedMemory) && (!_isUseCoffee
+                || AGetMainObject()->Sun() >= AGetSeedSunVal(seedMemory) + coffeeCost))
             break;
         ++usableSeedIndexIter;
     } while (usableSeedIndexIter != _seedIdxVec.end());

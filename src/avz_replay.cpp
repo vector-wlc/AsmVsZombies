@@ -6,25 +6,30 @@ namespace fs = std::filesystem;
 #define __ACheckASCII(path, info, ret)                                                                         \
     for (auto c : path) {                                                                                      \
         if (uint8_t(c) > 127) {                                                                                \
-            aLogger->Error(info ": 您设定的路径: [" + path + "] 含有非英文字符(ASCII), 请更换其为纯英文路径"); \
+            if (aLogger)                                                                                       \
+                aLogger->Error(info ": 路径 [{}] 含有非 ASCII 字符，请更换为纯英文路径", path);                 \
             return ret;                                                                                        \
         }                                                                                                      \
     }
 
-A7zCompressor::A7zCompressor(const std::string& path) {
-    __ACheckASCII(path, "Compressor", );
-    _7zPath = path;
-}
+A7zCompressor::A7zCompressor(const std::string& path)
+    : _7zPath(path) {}
 
 void A7zCompressor::_BeforeScript() {
+    std::lock_guard lk(_lock);
+    _Start();
+}
+
+bool A7zCompressor::_Start() {
+    if (_compressTask || _decompressTask)
+        return _isRunning && _compressTask && _decompressTask;
     _isRunning = true;
     _compressTask = std::make_unique<std::thread>([this] {
-        for (; _isRunning || !_compressList.empty();) {
+        for (;;) {
             std::string fileName;
             {
                 std::unique_lock lk(_lock);
-                if (_compressList.empty())
-                    _compressCv.wait(lk);
+                _compressCv.wait(lk, [this] { return !_isRunning || !_compressList.empty(); });
                 if (_compressList.empty())
                     return;
                 fileName = _compressList.front();
@@ -35,10 +40,11 @@ void A7zCompressor::_BeforeScript() {
             else
                 compressCmd = _compressCmd;
             // aLogger->Info(_7zPath + " " + compressCmd + " \"" + _filePath + "\" \"" + fileName + "\"");
-            _RunExe(_7zPath, std::move(compressCmd) + " \"" + _filePath + "\" \"" + fileName + "\"");
+            bool ok = _RunExe(_7zPath, std::move(compressCmd) + " \"" + _filePath + "\" \"" + fileName + "\"");
             {
                 std::lock_guard<std::mutex> lk(_lock);
-                _compressedList.push_back(std::move(fileName));
+                if (ok)
+                    _compressedList.push_back(std::move(fileName));
                 _compressList.pop_front();
                 if (_compressList.empty()) {
                     // 压缩列表为空需要唤醒 WaitForDone
@@ -48,23 +54,23 @@ void A7zCompressor::_BeforeScript() {
         }
     });
     _decompressTask = std::make_unique<std::thread>([this] {
-        for (; _isRunning || !_decompressList.empty();) {
+        for (;;) {
             Info info;
             {
                 std::unique_lock lk(_lock);
-                if (_decompressList.empty())
-                    _decompressCv.wait(lk);
+                _decompressCv.wait(lk, [this] { return !_isRunning || !_decompressList.empty(); });
                 if (_decompressList.empty())
                     return;
                 info = _decompressList.front();
             }
             // aLogger->Info("x -aoa \"" + _filePath + "\" -o\"" + info.dstPath + "\" \"" + info.srcPath + "\"");
-            _RunExe(_7zPath, "x -aoa \"" + _filePath + "\" -o\"" + info.dstPath + "\" \"" + info.srcPath + "\"");
+            bool ok = _RunExe(_7zPath, "x -aoa \"" + _filePath + "\" -o\"" + info.dstPath + "\" \"" + info.srcPath + "\"");
 
             {
                 std::lock_guard<std::mutex> lk(_lock);
 
-                _decompressedList.push_back(std::move(info));
+                if (ok)
+                    _decompressedList.push_back(std::move(info));
                 _decompressList.pop_front();
                 if (_decompressList.empty()) {
                     // 解压列表为空需要唤醒 WaitForDone
@@ -73,15 +79,23 @@ void A7zCompressor::_BeforeScript() {
             }
         }
     });
+    return true;
 }
 
-void A7zCompressor::_ExitFight() {
-    _isRunning = false;
+void A7zCompressor::_Shutdown() {
+    {
+        std::lock_guard lk(_lock);
+        if (!_isRunning)
+            return;
+        _isRunning = false;
+    }
     _compressCv.notify_all();
     _decompressCv.notify_all();
-    _waitDoneCv.notify_all();
-    _compressTask->join();
-    _decompressTask->join();
+    if (_compressTask && _compressTask->joinable())
+        _compressTask->join();
+    if (_decompressTask && _decompressTask->joinable())
+        _decompressTask->join();
+    std::lock_guard lk(_lock);
     _compressTask = nullptr;
     _decompressTask = nullptr;
 }
@@ -127,6 +141,7 @@ bool A7zCompressor::IsWorking() {
 }
 
 bool A7zCompressor::IsOk() {
+    __ACheckASCII(_7zPath, "Compressor", false);
     if (_7zPath.empty())
         return false;
     return fs::exists(_7zPath);
@@ -134,6 +149,8 @@ bool A7zCompressor::IsOk() {
 
 void A7zCompressor::Compress(const std::string& srcPath) {
     std::lock_guard<std::mutex> lk(_lock);
+    if (!_Start())
+        return;
     _compressList.push_back(srcPath);
     if (_compressList.size() == 1)
         _compressCv.notify_one();
@@ -141,12 +158,14 @@ void A7zCompressor::Compress(const std::string& srcPath) {
 
 void A7zCompressor::Decompress(const std::string& srcPath, const std::string& dstPath) {
     std::lock_guard<std::mutex> lk(_lock);
+    if (!_Start())
+        return;
     _decompressList.push_back({srcPath, dstPath});
     if (_decompressList.size() == 1)
         _decompressCv.notify_one();
 }
 
-void A7zCompressor::_RunExe(const std::string& exe, const std::string& cmd) {
+bool A7zCompressor::_RunExe(const std::string& exe, const std::string& cmd) {
     SHELLEXECUTEINFOA si;
     ZeroMemory(&si, sizeof(si));
     si.cbSize = sizeof(si);
@@ -156,16 +175,13 @@ void A7zCompressor::_RunExe(const std::string& exe, const std::string& cmd) {
     si.lpParameters = cmd.c_str();
     si.nShow = SW_HIDE;
 
-    ShellExecuteExA(&si);
-
-    DWORD dwExitCode;
-    GetExitCodeProcess(si.hProcess, &dwExitCode);
-    while (dwExitCode == STILL_ACTIVE) {
-        Sleep((DWORD)5);
-        GetExitCodeProcess(si.hProcess, &dwExitCode);
-    }
-
+    if (!ShellExecuteExA(&si) || !si.hProcess)
+        return false;
+    DWORD exitCode;
+    bool ok = WaitForSingleObject(si.hProcess, INFINITE) == WAIT_OBJECT_0
+        && GetExitCodeProcess(si.hProcess, &exitCode) && exitCode == 0;
     CloseHandle(si.hProcess);
+    return ok;
 }
 
 AReplay::AReplay() {
@@ -173,6 +189,10 @@ AReplay::AReplay() {
 }
 
 void AReplay::SetSaveDirPath(const std::string& path) {
+    if (_state != REST) {
+        aLogger->Error("SetSaveDirPath : 请先停止回放再更改目录");
+        return;
+    }
     __ACheckASCII(path, "AReplay::SetSaveDirPath", );
     _savePath = fs::absolute(path).string();
     if (!fs::exists(_savePath))
@@ -203,6 +223,44 @@ void AReplay::SetPackTickCnt(int packTickCnt) {
     _packTickCnt = packTickCnt;
 }
 
+bool AReplay::_BeginSession() {
+    if (!_compressor)
+        return true;
+    if (_compressor->IsWorking()) {
+        aLogger->Error("AReplay : 压缩器正在工作");
+        return false;
+    }
+    _compressor->GetCompressedList();
+    _compressor->GetDecompressedList();
+    for (auto name : {_INFO_FILE_STR, _TICK_INFO_FILE_STR}) {
+        auto path = fs::path(_savePath) / name;
+        if (!fs::exists(path))
+            _created.insert(path.string());
+    }
+    return true;
+}
+
+void AReplay::_TrackPack(const std::string& path) {
+    if (_packs.insert(path).second && !fs::exists(path))
+        _created.insert(path);
+}
+
+void AReplay::_RemovePack(std::string path) {
+    if (_packs.erase(path) && _created.erase(path)) {
+        std::error_code ec;
+        fs::remove_all(path, ec);
+        if (ec)
+            aLogger->Error("AReplay : 无法清理 {}，{}", path, ec.message());
+    }
+}
+
+void AReplay::_CollectPacks() {
+    for (auto& path : _compressor->GetCompressedList()) {
+        if (_pending.erase(path))
+            _RemovePack(path);
+    }
+}
+
 void AReplay::_RecordTick() {
     // record tick
     int x = AGetPvzBase()->MouseWindow()->MouseAbscissa();
@@ -227,17 +285,31 @@ void AReplay::_RecordTick() {
     tickInfo.mjPhase = AMaidCheats::Phase();
     if (clock % _recordInterval != 0)
         return;
+    if (_endIdx == INT64_MAX) {
+        Stop();
+        return;
+    }
     // record dat
-    auto dirName = fs::path(std::to_string((_endIdx % _maxSaveCnt) / _packTickCnt));
+    auto curPack = (_endIdx % _maxSaveCnt) / _packTickCnt;
+    auto dirPath = fs::path(_savePath) / std::to_string(curPack);
+    if (_compressor) {
+        if (_pending.contains(dirPath.string()))
+            _compressor->WaitForDone();
+        _CollectPacks();
+        if (_pending.contains(dirPath.string())) {
+            Stop(); // 该包压缩失败，不能覆盖原文件
+            return;
+        }
+        _TrackPack(dirPath.string());
+    }
     auto fileName = fs::path(std::to_string(_endIdx % _maxSaveCnt % _packTickCnt) + ".dat");
     if (_endIdx - _startIdx >= _maxSaveCnt)
         _startIdx = _endIdx - _maxSaveCnt + 1;
-    int leftClock = clock - (_endIdx - _startIdx) * _recordInterval;
+    auto leftClock = clock - (_endIdx - _startIdx) * _recordInterval;
     for (auto iter = _tickInfos.begin(); iter != _tickInfos.end(); iter = _tickInfos.erase(iter))
         if (iter->first >= leftClock)
             break;
 
-    auto dirPath = _savePath / dirName;
     auto filePath = dirPath / fileName;
     if (!fs::exists(dirPath))
         fs::create_directory(dirPath);
@@ -246,14 +318,9 @@ void AReplay::_RecordTick() {
     AAsm::SaveGame(filePath.string());
 
     // 如果开启了压缩
-    if (_compressor != nullptr) {
-        int curPack = (_endIdx % _maxSaveCnt) / _packTickCnt;
-        int nextPack = ((_endIdx + 1) % _maxSaveCnt) / _packTickCnt;
-        if (curPack != nextPack)
-            _compressor->Compress(dirPath.string());
-        auto compressedList = _compressor->GetCompressedList();
-        for (auto&& path : compressedList)
-            fs::remove_all(path);
+    if (_compressor && curPack != ((_endIdx + 1) % _maxSaveCnt) / _packTickCnt) {
+        _pending.insert(dirPath.string());
+        _compressor->Compress(dirPath.string());
     }
     ++_endIdx;
 }
@@ -263,19 +330,20 @@ void AReplay::StartRecord(int interval, int64_t startIdx) {
         aLogger->Error("StartRecord : AReplay 只能在战斗界面使用");
         return;
     }
-    _startIdx = startIdx;
-    _endIdx = startIdx;
-    _maxSavePackCnt = _maxSaveCnt / _packTickCnt;
-    _maxSavePackCnt += ((_maxSaveCnt % _packTickCnt > 0) ? 1 : 0);
-    if (interval < 1) {
-        aLogger->Error("StartRecord : interval 的值应为正整数");
+    if (interval < 1 || startIdx < 0 || startIdx == INT64_MAX) {
+        aLogger->Error("StartRecord : 间隔或起始帧无效");
         return;
     }
-    _recordInterval = interval;
     if (_state != REST) {
         aLogger->Error("StartRecord : 请先停止 Replay 的运行再进行记录");
         return;
     }
+    if (!_BeginSession())
+        return;
+    _startIdx = _endIdx = startIdx;
+    _recordInterval = interval;
+    _maxSavePackCnt = (_maxSaveCnt - 1) / _packTickCnt + 1;
+    _lastWave = _lastRefreshCountdown = _cursorLastPressType = INT_MIN;
     _state = RECORDING;
     _tickInfos.clear();
     _tickRunner.Start([this] { _RecordTick(); }, ATickRunner::ONLY_FIGHT);
@@ -306,46 +374,47 @@ bool AReplay::ShowOneTick(int64_t tick) {
     if (tick < _startIdx || tick >= _endIdx)
         return false;
 
-    // 显示一帧的时候，首先打开信息显示
-    _infoTickRunner.GoOn();
-
-    // 对于播放模式，此函数会将播放的帧位设置为当前要显示的帧
-    // 对于记录模式，此函数会将下一个记录的帧位设置为当前要显示的帧
-    if (_state == RECORDING)
-        _endIdx = tick;
-    else if (_state == PLAYING)
-        _playIdx = tick;
-
-    tick = (tick + _maxSaveCnt) % _maxSaveCnt;
-    auto dirName = fs::path(std::to_string((tick / _packTickCnt)));
-    auto fileName = fs::path(std::to_string(tick % _packTickCnt) + ".dat");
+    auto offset = tick % _maxSaveCnt;
+    auto dirName = fs::path(std::to_string(offset / _packTickCnt));
+    auto fileName = fs::path(std::to_string(offset % _packTickCnt) + ".dat");
     auto filePath = _savePath / dirName / fileName;
-    if (fs::exists(filePath)) {
-        _ShowTickInfo();
-        AAsm::LoadGame(filePath.string());
-        return true;
-    }
-    if (_compressor != nullptr) {
-        // 如果开启了压缩模式，那么这一帧的结果可能在压缩包里面
-        // 所以需要从压缩包里面提取出来
-        _compressor->Decompress((dirName / fileName).string(), _savePath);
+    if (_compressor && !fs::is_regular_file(filePath)) {
         _compressor->WaitForDone();
-        if (fs::exists(filePath)) {
-            _ShowTickInfo();
-            AAsm::LoadGame(filePath.string());
-            return true;
+        _compressor->GetDecompressedList();
+        if (!fs::is_regular_file(filePath)) {
+            auto path = filePath.parent_path().string();
+            bool tracked = _packs.contains(path);
+            _TrackPack(path);
+            _compressor->Decompress((dirName / fileName).string(), _savePath);
+            _compressor->WaitForDone();
+            if (_compressor->GetDecompressedList().empty() || !fs::is_regular_file(filePath)) {
+                if (fs::is_regular_file(filePath))
+                    fs::remove(filePath);
+                if (!tracked)
+                    _RemovePack(path);
+                return false;
+            }
         }
     }
-    return false;
+    if (!fs::is_regular_file(filePath) || fs::file_size(filePath) == 0)
+        return false;
+    AAsm::LoadGame(filePath.string());
+    if (_state == RECORDING)
+        _endIdx = tick;
+    else
+        _playIdx = tick;
+    _infoTickRunner.GoOn();
+    _ShowTickInfo();
+    return true;
 }
 
 bool AReplay::_PreparePack(int64_t tick) {
     if (tick < _startIdx || tick >= _endIdx)
         return false;
-    int packIdx = ((tick + _maxSaveCnt) % _maxSaveCnt) / _packTickCnt;
+    auto packIdx = tick % _maxSaveCnt / _packTickCnt;
     if (_lastPackIdx == packIdx)
         return true;
-    _lastPackIdx = packIdx;
+    _compressor->GetDecompressedList();
     auto dirName = std::to_string(packIdx);
     // 如果要播放的目录正在解压
     // 那么就是解压过载了
@@ -364,36 +433,31 @@ bool AReplay::_PreparePack(int64_t tick) {
     // 说明还没有解压出来，需要进行解压
     // 这种情况一般出现在开始或者继续播放的时候
     // 所以需要等待压缩对象工作完毕
-    if (!fs::exists(fs::path(_savePath) / dirName)) {
+    auto packPath = fs::path(_savePath) / dirName;
+    if (!fs::exists(packPath)) {
+        _TrackPack(packPath.string());
         _compressor->Decompress(dirName, _savePath);
         _compressor->WaitForDone();
+        _compressor->GetDecompressedList();
     }
+    _lastPackIdx = packIdx;
 
     // 如果下一个包不存在硬盘中，就提前将下一个包解压出来
-    int nextPackIdx = packIdx + 1;
-    if (nextPackIdx < 0)
-        nextPackIdx += _maxSavePackCnt;
-    nextPackIdx %= _maxSavePackCnt;
+    auto nextPackIdx = (packIdx + 1) % _maxSavePackCnt;
     if (nextPackIdx != packIdx) {
         dirName = std::to_string(nextPackIdx);
         auto dirPath = fs::path(_savePath) / dirName;
-        if (!fs::exists(dirPath))
+        if (!fs::exists(dirPath)) {
+            _TrackPack(dirPath.string());
             _compressor->Decompress(dirName, _savePath);
+        }
     }
 
     // 删除之前存在的解压文件
-    int prePackIdx = packIdx - 1;
-    if (prePackIdx < 0)
-        prePackIdx += _maxSavePackCnt;
-    prePackIdx %= _maxSavePackCnt;
-    if (prePackIdx != packIdx) {
+    auto prePackIdx = packIdx == 0 ? _maxSavePackCnt - 1 : packIdx - 1;
+    if (prePackIdx != packIdx && prePackIdx != nextPackIdx) {
         auto dirPath = fs::path(_savePath) / std::to_string(prePackIdx);
-        if (fs::exists(dirPath)) {
-            std::error_code ec;
-            fs::remove_all(dirPath, ec);
-            if (ec)
-                aLogger->Error("Replay:" + ec.message());
-        }
+        _RemovePack(dirPath.string());
     }
 
     return true;
@@ -404,9 +468,9 @@ void AReplay::_PlayTick() {
         Stop();
         return;
     }
-    static int counter = 0;
-    ++counter;
-    bool isPlay = (counter % _playInterval) == 0;
+    bool isPlay = ++_playCounter == _playInterval;
+    if (isPlay)
+        _playCounter = 0;
 
     __AGameControllor::UpdateGameObjGuard _;
     if (_isInterpolate && !isPlay) { // 如果插帧
@@ -463,15 +527,13 @@ void AReplay::_ShowTickInfo() {
     }
 
     // 播放大波的音效
-    // lastRefreshCountdown 是为了避免最后一波音效播放好多次
-    static int lastRefreshCountdown = INT_MIN;
     __aOpQueueManager.UpdateRefreshTime();
     int nowWave = AGetMainObject()->Wave();
-    if ((nowWave == AGetMainObject()->TotalWave() && AGetMainObject()->RefreshCountdown() == 0 && lastRefreshCountdown > 0)) {
+    if (nowWave == AGetMainObject()->TotalWave() && AGetMainObject()->RefreshCountdown() == 0 && _lastRefreshCountdown > 0) {
         // 播放下一波来临的音效
         AAsm::PlaySample(0x45);
     }
-    lastRefreshCountdown = AGetMainObject()->RefreshCountdown();
+    _lastRefreshCountdown = AGetMainObject()->RefreshCountdown();
 
     if (nowWave < 1 || _lastWave == nowWave)
         return;
@@ -504,12 +566,18 @@ void AReplay::StartPlay(int interval, int64_t startIdx) {
         return;
     }
 
+    if (!_BeginSession())
+        return;
+    if (!_ReadInfo(startIdx)) {
+        _ClearAllFiles();
+        aLogger->Error("StartPlay : 回放索引 info.txt 缺失、损坏或起始帧超出范围");
+        return;
+    }
     ASetUpdateWindow(false);
     SavePvzState();
-    _ReadInfo();
-    _lastPackIdx = INT_MIN;
-    _cursorLastPressType = INT_MIN;
-    _lastWave = INT_MIN;
+    _playCounter = 0;
+    _lastPackIdx = -1;
+    _lastWave = _lastRefreshCountdown = _cursorLastPressType = INT_MIN;
     _state = PLAYING;
     if (interval > 0)
         _playInterval = interval;
@@ -548,65 +616,79 @@ bool AReplay::IsPaused() {
 }
 
 void AReplay::GoOn() {
-    if (_state != RECORDING) {
+    if (_state == REST)
+        return;
+    if (_state == PLAYING) {
         _ClearDatFiles();
         // 重置 _lastPackIdx 以让压缩对象将一个包中的存档全部解压出来
-        _lastPackIdx = INT_MIN;
+        _lastPackIdx = -1;
     }
     // 高级暂停状态下，不调用一次 _RecordTick 就丢帧了
     if (AGetPvzBase()->GameUi() == 3 && _state == RECORDING
         && __aGameControllor.isAdvancedPaused)
         _RecordTick();
-    _tickRunner.GoOn();
-    _infoTickRunner.GoOn();
+    if (_state != REST) {
+        _tickRunner.GoOn();
+        _infoTickRunner.GoOn();
+    }
 }
 
 void AReplay::Stop() {
+    if (_state == REST)
+        return;
+    bool keepFiles = false;
     if (_state == RECORDING) {
-        _WriteInfo();
-        _CompressTailFiles();
+        if (!_WriteInfo() || (_compressor && !_CompressTailFiles())) {
+            keepFiles = true;
+            aLogger->Error("AReplay : 录像保存或压缩失败，剩余原文件保留在 {}", _savePath);
+        }
     } else if (_state == PLAYING) {
         _LoadPvzState();
     }
-    _ClearAllFiles();
+    _ClearAllFiles(keepFiles);
     _state = REST;
     _infoTickRunner.Stop();
     _tickRunner.Stop();
     ASetUpdateWindow(true);
 }
 
-void AReplay::_ReadInfo() {
+bool AReplay::_ReadInfo(int64_t startIdx) {
     if (_compressor != nullptr) {
         _compressor->Decompress(_INFO_FILE_STR, _savePath);
         _compressor->Decompress(_TICK_INFO_FILE_STR, _savePath);
         _compressor->WaitForDone();
+        auto done = _compressor->GetDecompressedList();
+        if (std::none_of(done.begin(), done.end(), [](const auto& info) { return info.srcPath == _INFO_FILE_STR; }))
+            return false;
     }
     auto infoFilePath = fs::path(_savePath) / _INFO_FILE_STR;
     std::ifstream infoFile(infoFilePath.c_str());
-    if (!infoFile.good()) {
-        _maxSaveCnt = INT64_MAX;
-        _packTickCnt = 100;
-        _endIdx = INT64_MAX;
-        _startIdx = 0;
-    } else {
-        std::unordered_map<std::string, int> table;
-        std::string key;
-        int val = 0;
-        for (; (infoFile >> key) && (infoFile >> val);)
-            table[key] = val;
-        _maxSaveCnt = table[_MAX_SAVE_CNT_KEY];
-        _packTickCnt = table[_PACK_TICK_CNT_KEY];
-        _startIdx = table[_START_IDX_KEY];
-        _endIdx = table[_END_IDX_KEY];
-        _playInterval = table[_RECORD_INTERVAL_KEY];
+    std::unordered_map<std::string, int64_t> table;
+    std::string key;
+    int64_t val;
+    while (infoFile >> key) {
+        if (!(infoFile >> val) || !table.emplace(key, val).second)
+            return false;
     }
-    _maxSavePackCnt = _maxSaveCnt / _packTickCnt;
-    _maxSavePackCnt += ((_maxSaveCnt % _packTickCnt > 0) ? 1 : 0);
-    infoFile.close();
+    for (auto field : {_MAX_SAVE_CNT_KEY, _PACK_TICK_CNT_KEY, _START_IDX_KEY, _END_IDX_KEY, _RECORD_INTERVAL_KEY})
+        if (!table.contains(field))
+            return false;
+    auto capacity = table[_MAX_SAVE_CNT_KEY], packSize = table[_PACK_TICK_CNT_KEY];
+    auto begin = table[_START_IDX_KEY], end = table[_END_IDX_KEY], interval = table[_RECORD_INTERVAL_KEY];
+    if (!infoFile.eof() || capacity < 1 || packSize < 1 || packSize > INT_MAX || interval < 1 || interval > INT_MAX
+        || begin < 0 || end <= begin || end - begin > capacity || startIdx < 0 || startIdx >= end - begin)
+        return false;
+    _maxSaveCnt = capacity;
+    _packTickCnt = int(packSize);
+    _startIdx = begin;
+    _endIdx = end;
+    _playInterval = int(interval);
+    _maxSavePackCnt = (capacity - 1) / packSize + 1;
     _LoadTickInfo();
+    return true;
 }
 
-void AReplay::_WriteInfo() {
+bool AReplay::_WriteInfo() {
     auto infoFilePath = fs::path(_savePath) / _INFO_FILE_STR;
     std::ofstream infoFile(infoFilePath.c_str());
     if (!infoFile.good())
@@ -619,12 +701,12 @@ void AReplay::_WriteInfo() {
                  << _RECORD_INTERVAL_KEY << " " << _recordInterval;
 
     infoFile.close();
-    _SaveTickInfo();
+    return _SaveTickInfo() && infoFile.good();
 }
 
 using AClockTickInfo = std::pair<int, AReplay::TickInfo>;
 
-void AReplay::_SaveTickInfo() {
+bool AReplay::_SaveTickInfo() {
     auto infoFilePath = fs::path(_savePath) / _TICK_INFO_FILE_STR;
     std::ofstream infoFile(infoFilePath.c_str(), std::ios_base::binary);
     if (!infoFile.good()) {
@@ -639,6 +721,7 @@ void AReplay::_SaveTickInfo() {
     }
     infoFile.close();
     _tickInfos.clear();
+    return infoFile.good();
 }
 
 void AReplay::_LoadTickInfo() {
@@ -667,6 +750,8 @@ void AReplay::SavePvzState() {
     auto filePath = _savePath / fs::path(_RECOVER_DAT_STR);
     if (fs::exists(filePath))
         fs::remove(filePath);
+    else if (_compressor)
+        _created.insert(filePath.string());
     AAsm::SaveGame(filePath.string());
 }
 
@@ -681,66 +766,57 @@ void AReplay::_LoadPvzState() {
         AAsm::LoadGame(filePath.string());
 }
 
-void AReplay::_CompressTailFiles() {
-    if (_compressor == nullptr)
-        return;
-
-    auto infoPath = _savePath / fs::path(_INFO_FILE_STR);
-    auto mouseInfoPath = _savePath / fs::path(_TICK_INFO_FILE_STR);
-    auto dirName = fs::path(std::to_string((_endIdx % _maxSaveCnt) / _packTickCnt));
-    auto dirPath = _savePath / dirName;
-
-    if (fs::exists(infoPath))
-        _compressor->Compress(infoPath.string());
-    if (fs::exists(mouseInfoPath))
-        _compressor->Compress(mouseInfoPath.string());
-    if (fs::exists(dirPath))
-        _compressor->Compress(dirPath.string());
+bool AReplay::_CompressTailFiles() {
     _compressor->WaitForDone();
+    _CollectPacks();
+    if (!_pending.empty())
+        return false;
+    _pending = _packs;
+    _pending.insert((fs::path(_savePath) / _INFO_FILE_STR).string());
+    _pending.insert((fs::path(_savePath) / _TICK_INFO_FILE_STR).string());
+    for (auto& path : _pending)
+        _compressor->Compress(path);
+    _compressor->WaitForDone();
+    for (auto& path : _compressor->GetCompressedList())
+        _pending.erase(path);
+    return _pending.empty();
 }
 
 void AReplay::_ClearDatFiles() {
-
-    if (_compressor == nullptr)
+    if (!_compressor)
         return;
-    // 等待压缩任务全部完成
     _compressor->WaitForDone();
-
-    // 遍历所有的文件，发现以纯数字命名的目录就删除
-    for (auto&& dir : std::filesystem::directory_iterator(_savePath)) {
-        bool isNumber = true;
-        auto str = dir.path().string();
-        for (auto iter = str.rbegin(); iter != str.rend(); ++iter) {
-            if ((*iter) == '\\' || (*iter) == '/')
-                break;
-            if (!std::isdigit(*iter)) {
-                isNumber = false;
-                break;
-            }
-        }
-        if (isNumber)
-            fs::remove_all(dir);
-    }
+    _compressor->GetDecompressedList();
+    while (!_packs.empty())
+        _RemovePack(*_packs.begin());
 }
 
-void AReplay::_ClearAllFiles() {
-    if (_compressor == nullptr)
+void AReplay::_ClearAllFiles(bool keepFiles) {
+    if (!_compressor)
         return;
-    _ClearDatFiles();
-    // 删除 info.txt
-    auto infoPath = _savePath / fs::path(_INFO_FILE_STR);
-    if (fs::exists(infoPath))
-        fs::remove(infoPath);
-    // 删除鼠标文件
-    auto mouseInfoPath = _savePath / fs::path(_TICK_INFO_FILE_STR);
-    if (fs::exists(mouseInfoPath))
-        fs::remove(mouseInfoPath);
+    if (keepFiles) {
+        _compressor->WaitForDone();
+        _compressor->GetCompressedList();
+        _compressor->GetDecompressedList();
+        _packs.clear();
+    } else {
+        _ClearDatFiles();
+        for (auto& path : _created)
+            fs::remove(path);
+    }
+    _created.clear();
+    _pending.clear();
 }
 
 void AReplay::SetCompressor(AAbstractCompressor& compressor) {
+    if (_state != REST) {
+        aLogger->Error("SetCompressor : 请先停止回放再更改压缩对象");
+        return;
+    }
     _compressor = nullptr;
     if (!compressor.IsOk()) {
-        aLogger->Error("压缩对象未准备好，无法开启压缩模式");
+        if (aLogger)
+            aLogger->Error("压缩对象未准备好，无法开启压缩模式");
         return;
     }
     _compressor = &compressor;

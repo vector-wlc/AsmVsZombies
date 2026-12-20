@@ -10,17 +10,24 @@ public:
 
     ATimeConnectHandle() = default;
     ATimeConnectHandle(TimeIter iter, const ATime& time)
-        : _iter(iter), _time(time) {}
+        : _id(iter ? (*iter)->second.id : 0), _time(time) {}
 
     void Stop();
 
-    operator bool() {
-        return _iter.has_value();
+    // 当前是否还能通过 Stop() 取消操作
+    bool CanStop() const {
+        return _FindPending() != nullptr;
+    }
+
+    // 操作是否曾成功入队，执行、停止或清队后仍为真
+    operator bool() const {
+        return _id != 0;
     }
 
 protected:
-    TimeIter _iter;
-    ATime _time;
+    __ABoolOperation* _FindPending() const;
+    uint64_t _id = 0;
+    ATime _time{};
 };
 
 // 创建一条连接, 连接创建成功之后会返回一个类型为 AConnectHandle 的对象作为连接控制器
@@ -95,7 +102,7 @@ template <typename Sess>
 ATimeConnectHandle AConnect(const ATime& time, Sess&& func) {
     return AConnect(time, [func = std::forward<Sess>(func)]() mutable {
         auto tickRunner = std::make_shared<ATickRunner>();
-        tickRunner->Start([func = std::move(func), tickRunner] {
+        tickRunner->Start([func = std::move(func), tickRunner]() mutable {
             if(!func())
                 tickRunner->Stop(); }, false);
     });
@@ -106,6 +113,8 @@ using AConnectHandle = ATickHandle;
 template <typename Pre, typename Op>
     requires __AIsPredicate<Pre> && __AIsOperation<Op>
 AConnectHandle AConnect(Pre&& pre, Op&& op, int runMode = ATickRunner::ONLY_FIGHT, int priority = 0) {
+    if (!__ATickManager::CheckArgs(runMode, priority))
+        return {};
     auto func = [pre = std::forward<Pre>(pre), op = std::forward<Op>(op)]() mutable {
         if (pre())
             op();
@@ -130,7 +139,8 @@ public:
     __AKeyManager();
     static KeyState ToValidKey(AKey& key);
     static void AddKey(AKey key, AConnectHandle connectHandle) {
-        _keyMap.emplace(key, connectHandle);
+        if (!connectHandle.IsStopped())
+            _keyMap.insert_or_assign(key, connectHandle);
     }
     static const std::string& ToName(AKey key) {
         return _keyVec[key];

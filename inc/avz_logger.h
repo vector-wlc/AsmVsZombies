@@ -137,6 +137,7 @@ public:
 protected:
     uint32_t _color[4];
     static bool _isAllocateConsole;
+    inline static int _consoleUsers = 0;
     HANDLE _handle = nullptr;
     virtual void _Output(ALogLevel level, std::string&& str) override;
 };

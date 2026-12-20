@@ -184,7 +184,8 @@ HCURSOR __ABasicPainter::handCursor = nullptr;
 HCURSOR __ABasicPainter::arrowCursor = nullptr;
 
 void __ABasicPainter::ClearFont() {
-    DeleteObject(textInfo.HFont);
+    if (textInfo.HFont)
+        DeleteObject(textInfo.HFont);
     textInfo.HFont = nullptr;
     textureDict.clear();
 }
@@ -466,6 +467,9 @@ __ATexture::__ATexture(wchar_t chr, __ATextInfo* _textInfo)
     , textInfo(_textInfo) {
     wchar_t str[2] = {chr, L'\0'};
     HDC hDc = CreateCompatibleDC(nullptr);
+    if (!hDc)
+        return;
+    std::unique_ptr<std::remove_pointer_t<HDC>, decltype(&DeleteDC)> dc(hDc, DeleteDC);
     HFONT anOldFont = (HFONT)SelectObject(hDc, textInfo->HFont);
     HBRUSH anOldBrush = (HBRUSH)SelectObject(hDc, GetStockObject(BLACK_BRUSH));
     RECT aRect = {0, 0, textInfo->fontW, textInfo->fontH + 1};
@@ -596,6 +600,9 @@ __ATexture::__ATexture(__ACursorInfo* cursorInfo)
     mWidth = 1 + GetSystemMetrics(SM_CXCURSOR);
     mHeight = 1 + GetSystemMetrics(SM_CYCURSOR);
     HDC hDc = CreateCompatibleDC(nullptr);
+    if (!hDc)
+        return;
+    std::unique_ptr<std::remove_pointer_t<HDC>, decltype(&DeleteDC)> dc(hDc, DeleteDC);
     SelectObject(hDc, GetStockObject(BLACK_BRUSH));
     BITMAPINFO aBitmapInfo;
     memset(&aBitmapInfo, 0, sizeof(aBitmapInfo));

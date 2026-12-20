@@ -21,9 +21,10 @@ public:
             auto gameUi = AGetPvzBase()->GameUi();
             if (gameUi == 3 && pre())
                 return true;
+            auto onFinish = std::move(callback);
             isSkipTick = []() -> bool { return false; };
             if (gameUi == 3)
-                callback();
+                onFinish();
             return false;
         };
     }
